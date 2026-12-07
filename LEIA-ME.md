@@ -1,6 +1,6 @@
 # Mehta · Landing page com simulador de layout
 
-Landing page de apresentação para a Mehta Construções Industrializadas. O usuário envia a planta baixa do terreno, informa suas necessidades e recebe uma proposta visual de distribuição de containers desenhada sobre a própria planta.
+Landing page de apresentação para a Mehta Construções Industrializadas. O usuário desenha a planta do terreno (ou envia a planta baixa), informa a finalidade e a quantidade de trabalhadores e recebe uma proposta visual de distribuição de containers sobre a própria planta, com o dimensionamento da estrutura.
 
 ## Como abrir
 
@@ -11,7 +11,7 @@ Landing page de apresentação para a Mehta Construções Industrializadas. O us
   ```
   e acesse `http://localhost:5517`.
 
-É preciso internet para as fontes (Google Fonts) e para ler PDFs (pdf.js via CDN). Imagens e a planta de exemplo funcionam offline.
+É preciso internet para as fontes (Google Fonts) e para ler PDFs (pdf.js via CDN). O editor de desenho, as imagens e as plantas de exemplo funcionam offline.
 
 ## Estrutura
 
@@ -19,29 +19,67 @@ Landing page de apresentação para a Mehta Construções Industrializadas. O us
 |---|---|
 | `index.html` | Estrutura da página: hero, como funciona, simulador, soluções, diferenciais, sobre, contato e rodapé |
 | `css/style.css` | Identidade visual (laranja `#FF7300`, grafite `#4A4A4A`, ardósia `#516672`, lavanda; Mulish + Roboto Slab) |
-| `js/planner.js` | Motor de análise da planta e de distribuição dos containers |
-| `js/app.js` | Interface: upload, formulário, etapas, visualização, ajustes, exportação PNG e contato |
+| `js/geometry.js` | Geometria exata da planta desenhada: formas, união e subtração de áreas, metragens, cotas e perímetro |
+| `js/editor.js` | Editor de desenho da planta (ferramentas, seleção, alças, medidas, desfazer/refazer, exportação da planta) |
+| `js/planner.js` | Leitura da planta enviada, programa de necessidades por trabalhadores e distribuição dos containers |
+| `js/app.js` | Interface: etapas, upload, formulário, visualização, ajustes, relatório, exportação PNG e contato |
 
 ## Como o simulador funciona
 
-1. **Upload:** PDF (1ª página), JPG, PNG ou WEBP, até 20 MB. Há também uma planta de exemplo com 2 lotes.
-2. **Leitura da planta:** separa linhas, textos e hachuras do fundo e identifica as regiões fechadas (terrenos). Edificações hachuradas ou contornadas, árvores e textos viram obstáculos. Se a detecção falhar, o usuário pode desenhar a área manualmente.
-3. **Escala:** a largura informada (em metros) calibra a conversão de pixels para metros.
-4. **Distribuição:** cada finalidade tem uma estratégia própria:
-   - perimetral para canteiro de obra
-   - em U com praça central para comercial e eventos
-   - fileiras ventiladas para alojamento
-   - blocos acoplados para escritório e saúde
-   - linear com pátio de carga para depósito
+### 1. Planta do terreno: desenhar ou enviar
 
-   Todas mantêm afastamento das divisas e uma faixa de acesso livre de 4 m. Quando o espaço não comporta a quantidade pedida, os módulos empilháveis vão para o 2º nível.
-5. **Resultado:** planta com os containers numerados e coloridos por uso, quantidade, finalidade, área útil, ocupação e texto explicativo. O usuário pode arrastar e girar os módulos (conflitos ficam em vermelho), comparar com a planta original, baixar um PNG com a identidade da Mehta e enviar a proposta para orçamento.
+**Desenhar a planta** (padrão):
+
+- **Camadas:** *Terreno* e *Edificação existente*. Edificações aparecem hachuradas em cinza e não recebem containers; o terreno disponível aparece em laranja.
+- **Formas:** retângulo, quadrado, triângulo (isósceles ou retângulo, com espelhamento), círculo e desenho livre (caneta).
+- **Inserir área:** a forma é somada à geometria (amplia ou complementa o desenho).
+- **Recortar área:** a forma é subtraída. Só a parte sobreposta sai, o resto do desenho fica. Serve para recortes, reentrâncias, chanfros e furos.
+- **Medidas:** cada forma pode ser ajustada por largura, profundidade, área (m²), rotação e posição. As cotas de todos os lados aparecem na planta. Há atalhos para criar um terreno retangular ou uma edificação a partir de frente × fundo.
+- **Metragens automáticas:** área do terreno, área edificada (só a parte dentro do terreno), área disponível e perímetro, recalculadas a cada inserção ou recorte.
+- **Área da matrícula/escritura:** opcional, para conferir o desenho. O botão *Ajustar desenho* escala a planta para a área informada.
+- **Edição:** seleção com alças (redimensionar e girar), mover arrastando ou com as setas, duplicar, excluir, desfazer/refazer, ímã (vértices e grade de 0,5 m), zoom e deslocamento.
+- **Atalhos:** V selecionar · H mover vista · R retângulo · Q quadrado · T triângulo · C círculo · P caneta · Delete apaga · Ctrl+Z/Ctrl+Y · Ctrl+D duplica · espaço + arrastar desloca a vista.
+
+**Enviar arquivo:** PDF (1ª página), JPG, PNG ou WEBP, até 20 MB. A planta é lida automaticamente: regiões fechadas viram terrenos, e edificações hachuradas, árvores e textos viram obstáculos. A escala é calibrada pela **largura** do terreno ou pela **área total** em m². Se a detecção falhar, o usuário marca a área manualmente.
+
+### 2. Seu projeto: finalidade e trabalhadores
+
+O usuário escolhe a finalidade e informa a **quantidade de trabalhadores**. A partir disso o simulador monta o programa de necessidades (quais módulos, de que tamanho e quantos), por exemplo para canteiro de obra:
+
+- portaria (a partir de 30 trabalhadores)
+- escritório de obra (5 m² por posto)
+- almoxarifado
+- refeitório (1,2 m² por lugar, com turnos para equipes grandes)
+- vestiário com chuveiros (1 chuveiro a cada 10)
+- sanitários (1 conjunto a cada 20)
+- ambulatório (equipes grandes)
+
+Cada finalidade (escritório, alojamento, refeitório, vestiário, comercial, eventos, sala de aula, saúde, depósito…) tem seu próprio programa. As referências são usuais de conforto e higiene (NR-18 e NR-24) e devem ser validadas pela engenharia. Uma prévia do programa aparece em tempo real no formulário.
+
+### 3. Distribuição
+
+- Os módulos de 3 m, 6 m e 12 m que não cabem no terreno são trocados por módulos menores.
+- Cada finalidade tem uma estratégia própria:
+  - perimetral para canteiro, comercial e eventos
+  - fileiras para alojamento, escritório e saúde
+  - linear com pátio para depósito
+- Todas mantêm afastamento das divisas e das edificações existentes e uma faixa de acesso livre de 4 m na frente.
+- Quando a área não comporta o programa, os módulos empilháveis vão para o 2º nível. O que não couber é informado.
+
+### 4. Resultado
+
+- Planta com os containers numerados e coloridos por uso.
+- Quadro com terreno, área edificada, área disponível, ocupação e área livre.
+- Dimensionamento explicado item a item.
+- Ajuste manual: arrastar e girar os módulos (conflitos ficam em vermelho).
+- Comparação com a planta original, PNG com a identidade da Mehta e envio para orçamento.
 
 ## Limitações desta versão (apresentação de layout)
 
 - Tudo roda no navegador, sem servidor. O formulário de contato **não envia** dados: apenas mostra a confirmação.
-- As áreas são **estimativas** a partir da imagem. Plantas muito poluídas (cotas sobre o terreno, fotos tortas, cores fortes) podem exigir o desenho manual da área.
-- Arquivos DWG não são lidos diretamente; é preciso exportar em PDF.
+- Na planta enviada, as áreas são **estimativas** a partir da imagem. Plantas muito poluídas podem exigir a marcação manual da área ou o desenho da planta.
+- O dimensionamento é uma estimativa preliminar: a quantidade de sanitários, chuveiros e áreas de apoio deve ser confirmada pela engenharia conforme as normas aplicáveis ao caso.
+- Arquivos DWG não são lidos diretamente; é preciso exportar em PDF ou desenhar a planta.
 
 ## Próximos passos sugeridos para produção
 

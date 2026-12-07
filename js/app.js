@@ -17,9 +17,11 @@
 
   const state = {
     step: 1, src: null, dataURL: '', W: 0, H: 0, u: 1, an: null, isSample: false,
-    manual: [], drawing: false, front: 'bottom', size: 'auto', purpose: null,
+    mode: 'draw', upl: null, vec: null, scaleBy: 'width', edHint: '',
+    manual: [], drawing: false, front: 'bottom', purpose: null,
     result: null, opts: null, sel: -1, baseAlerts: [], busy: false
   };
+  const plural = (n, s, p) => `${fmt(n)} ${n === 1 ? s : (p || s + 's')}`;
 
   const stage = $('#stage');
   const svg = $('#plan');
@@ -183,6 +185,8 @@
     $$('.chip', chipsEl).forEach(c => c.setAttribute('aria-checked', String(c.dataset.v === k)));
     $('#purposeOther').hidden = k !== 'outro';
     if (k === 'outro' && focusOther) $('#purposeOther').focus();
+    $('#workersHint').textContent = P.PURPOSES[k].hint || 'Pessoas que utilizarão a estrutura ao mesmo tempo.';
+    updatePreview();
   }
 
   function bindSeg(el, cb) {
@@ -197,28 +201,69 @@
   function setSeg(el, v) {
     $$('button', el).forEach(x => { const on = x.dataset.v === v; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
   }
-  bindSeg($('#frontSeg'), v => { state.front = v; renderAreas(); });
-  bindSeg($('#sizeSeg'), v => { state.size = v; });
+  bindSeg($('#frontSeg'), v => { state.front = v; renderAreas(); window.PlanEditor.setFront(v); });
+  bindSeg($('#modeSeg'), v => setMode(v));
+  bindSeg($('#scaleSeg'), v => {
+    state.scaleBy = v;
+    $('#widthField').hidden = v !== 'width';
+    $('#areaField').hidden = v !== 'area';
+    updateStep1();
+    renderAreas();
+    (v === 'area' ? $('#areaM') : $('#widthM')).focus();
+  });
 
   const clampInt = (v, a, b) => { v = Math.round(+v); if (!isFinite(v)) v = a; return clamp(v, a, b); };
   $$('[data-step-for]').forEach(b => b.addEventListener('click', () => {
     const inp = document.getElementById(b.dataset.stepFor);
-    inp.value = clampInt((+inp.value || 0) + (+b.dataset.d), +inp.min, +inp.max);
+    const cur = +inp.value || 0, d = +b.dataset.d;
+    // passos de 5, mas sem pular os valores pequenos
+    const next = cur + d < 1 ? 1 : (cur < 5 && d > 0 ? 5 : (cur <= 5 && d < 0 ? Math.max(1, cur - 1) : cur + d));
+    inp.value = clampInt(next, +inp.min, +inp.max);
+    updatePreview();
   }));
-  ['lotsN', 'countN'].forEach(id => $('#' + id).addEventListener('change', e => {
-    e.target.value = clampInt(e.target.value, +e.target.min, +e.target.max);
-  }));
+  $('#workersN').addEventListener('change', e => { e.target.value = clampInt(e.target.value, 1, 2000); updatePreview(); });
+  $('#workersN').addEventListener('input', updatePreview);
 
   $('#desc').addEventListener('input', e => { $('#descCount').textContent = e.target.value.length; });
 
-  const widthVal = () => {
-    const v = parseFloat(String($('#widthM').value).replace(',', '.'));
-    return v >= 3 ? v : null;
-  };
-  $('#widthM').addEventListener('input', () => {
-    $('#toStep2').disabled = !(state.an && widthVal());
-    renderAreas();
-  });
+  const numVal = id => parseFloat(String($(id).value).replace(',', '.'));
+  const widthVal = () => { const v = numVal('#widthM'); return v >= 3 ? v : null; };
+  const areaVal = () => { const v = numVal('#areaM'); return v >= 10 ? v : null; };
+  const workersVal = () => clampInt($('#workersN').value || 1, 1, 2000);
+  const scaleOK = () => (state.scaleBy === 'area' ? !!areaVal() : !!widthVal());
+  ['#widthM', '#areaM'].forEach(id => $(id).addEventListener('input', () => { updateStep1(); renderAreas(); }));
+
+  // metros por célula da planta enviada (largura ou área informada)
+  function uploadMpc() {
+    if (!state.an || state.an.vector) return null;
+    const pool = currentPool();
+    if (state.scaleBy === 'area') { const a = areaVal(); return a ? P.mpcFromArea(state.an, pool, a) : null; }
+    const w = widthVal();
+    return w && state.an.comps.length ? P.metersPerCell(state.an.comps, w) : null;
+  }
+
+  // área disponível atual, para a prévia do dimensionamento
+  function currentAvail() {
+    if (state.mode === 'draw') return window.PlanEditor.geo().availM2;
+    const mpc = uploadMpc();
+    return mpc ? currentPool().reduce((a, c) => a + P.areaOf(state.an, c.cells), 0) * mpc * mpc : 0;
+  }
+
+  function updatePreview() {
+    const box = $('#progPreview');
+    if (!state.purpose) { box.hidden = true; return; }
+    const w = workersVal(), avail = currentAvail();
+    const needs = P.program(state.purpose, w, { availM2: avail });
+    const total = needs.reduce((a, n) => a + n.count, 0), foot = needs.reduce((a, n) => a + n.footM2, 0);
+    $('#progList').innerHTML = needs.map(n => `<li><span class="sw" style="background:${n.color}"></span><span>${esc(n.use)}</span><b>${esc(P.sizesText(n.bySize))}</b></li>`).join('')
+      + `<li class="tot"><span></span><span>Total</span><b>${total} módulo${total !== 1 ? 's' : ''}</b></li>`;
+    let note = `Para ${plural(w, 'trabalhador', 'trabalhadores')}: projeção de ${fmt(foot)} m²`;
+    if (avail > 0) note += ` sobre ${fmt(avail)} m² disponíveis (${fmt(foot / avail * 100)}%)`;
+    note += '. Tamanhos e posições finais dependem do espaço livre do terreno.';
+    if (avail > 0 && foot > avail * 0.6) note += ' A área é justa: alguns módulos podem ir para o 2º nível.';
+    $('#progNote').textContent = note;
+    box.hidden = false;
+  }
 
   /* =====================================================================
      Upload da planta
@@ -238,7 +283,7 @@
     ['dragleave', 'drop'].forEach(ev => t.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove('drag'); }));
     t.addEventListener('drop', e => {
       const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f && state.step !== 3) handleFile(f);
+      if (f && state.step !== 3) { setMode('upload'); handleFile(f); }
     });
   });
 
@@ -409,81 +454,136 @@
   }
 
   /* ---------- carregar planta ---------- */
-  function setPlan(canvas, info) {
-    state.src = canvas; state.W = canvas.width; state.H = canvas.height;
+  // torna ativa uma planta já preparada (enviada ou desenhada)
+  function activatePlan(p) {
+    state.src = p.canvas; state.W = p.canvas.width; state.H = p.canvas.height;
     state.u = Math.max(state.W, state.H) / 1000;
-    state.dataURL = info.jpeg ? canvas.toDataURL('image/jpeg', .9) : canvas.toDataURL('image/png');
-    state.an = P.analyze(canvas);
-    state.manual = []; state.result = null; state.sel = -1; state.isSample = !!info.sample;
+    state.dataURL = p.dataURL;
+    state.an = p.an;
+    buildViewer();
+  }
+
+  function invalidateResult() {
+    if (!state.result) return;
+    state.result = null; state.sel = -1;
+    $('#report').hidden = true;
+    setAttachAvailable(false);
+  }
+
+  function setPlan(canvas, info) {
+    state.upl = {
+      canvas, info,
+      dataURL: info.jpeg ? canvas.toDataURL('image/jpeg', .9) : canvas.toDataURL('image/png'),
+      an: P.analyze(canvas)
+    };
+    activatePlan(state.upl);
+    state.manual = []; state.isSample = !!info.sample;
+    invalidateResult();
 
     $('#fileName').textContent = info.name;
     $('#fileMeta').textContent = info.meta;
     $('#uploadBlock').hidden = true;
     $('#fileBlock').hidden = false;
     $('#clearDraw').hidden = true;
-    $('#report').hidden = true;
-    setAttachAvailable(false);
 
     if (info.sample) {
-      prefillSample();
+      prefillSample('upload');
     } else {
       $('#sampleNote').hidden = true;
       $('#widthM').value = '';
-      $('#lotsN').value = clamp(state.an.comps.length, 1, 6);
+      $('#areaM').value = '';
     }
 
-    buildViewer();
     renderAreas();
     updateDetectMsg();
-    $('#toStep2').disabled = !widthVal();
     goStep(1);
     if (!info.sample) {
-      setTimeout(() => $('#widthM').focus({ preventScroll: true }), 50);
-      toast('Planta carregada! Informe a largura do terreno para calibrar a escala.');
+      setTimeout(() => (state.scaleBy === 'area' ? $('#areaM') : $('#widthM')).focus({ preventScroll: true }), 50);
+      toast(state.scaleBy === 'area' ? 'Planta carregada! Informe a área total do terreno para calibrar a escala.' : 'Planta carregada! Informe a largura do terreno para calibrar a escala.');
     }
   }
 
-  function prefillSample() {
-    $('#widthM').value = 48;
-    $('#lotsN').value = 2;
-    $('#countN').value = 10;
+  function prefillSample(kind) {
+    if (kind === 'upload') {
+      state.scaleBy = 'width'; setSeg($('#scaleSeg'), 'width');
+      $('#widthField').hidden = false; $('#areaField').hidden = true;
+      $('#widthM').value = 48;
+    }
+    $('#workersN').value = 40;
     setPurpose('canteiro');
-    state.size = 'auto'; setSeg($('#sizeSeg'), 'auto');
-    state.front = 'bottom'; setSeg($('#frontSeg'), 'bottom');
-    $('#desc').value = 'Canteiro para obra de 18 meses, com escritório para a equipe de engenharia, almoxarifado, vestiário para 40 operários e refeitório. Precisamos manter área livre para caminhões e estacionamento.';
+    state.front = 'bottom'; setSeg($('#frontSeg'), 'bottom'); window.PlanEditor.setFront('bottom');
+    $('#desc').value = 'Canteiro para obra de 18 meses, com escritório para a equipe de engenharia, almoxarifado, vestiário e refeitório. Precisamos manter área livre para caminhões e estacionamento.';
     $('#descCount').textContent = $('#desc').value.length;
     $('#sampleNote').hidden = false;
   }
 
   function loadSample() {
+    setMode('upload');
     setPlan(drawSamplePlan(), { name: 'exemplo-planta-situacao.png', meta: 'Planta de exemplo · 2 lotes · 48 × 30 m', sample: true });
   }
 
+  // desenho de exemplo: terreno de 48 × 30 m com uma reentrância e uma edificação existente
+  function loadSampleDrawing() {
+    setMode('draw');
+    window.PlanEditor.load([
+      { type: 'rect', layer: 'terrain', mode: 'add', x: 0, y: 0, w: 48, h: 30 },
+      { type: 'rect', layer: 'terrain', mode: 'sub', x: 36, y: -1, w: 13, h: 9 },
+      { type: 'tri', tri: 'right', layer: 'terrain', mode: 'sub', x: -1, y: 22, w: 9, h: 9, flipY: false },
+      { type: 'rect', layer: 'building', mode: 'add', x: 3, y: 3, w: 12, h: 8 }
+    ]);
+    $('#declArea').value = '';
+    prefillSample('draw');
+    toast('Desenho de exemplo carregado: terreno com recortes e uma edificação existente.');
+  }
+
   function resetAll() {
-    state.src = null; state.an = null; state.result = null; state.manual = []; state.sel = -1;
+    state.upl = null; state.manual = []; state.sel = -1;
+    if (state.mode === 'upload') { state.src = null; state.an = null; }
+    invalidateResult();
     if (state.drawing) toggleDraw(false);
-    svg.innerHTML = ''; svg.setAttribute('hidden', '');
-    $('#viewerEmpty').hidden = false;
+    svg.innerHTML = '';
     $('#uploadBlock').hidden = false;
     $('#fileBlock').hidden = true;
-    $('#report').hidden = true;
-    $('#toStep2').disabled = true;
-    setAttachAvailable(false);
+    goStep(1);
+  }
+
+  /* ---------- modo: desenhar ou enviar arquivo ---------- */
+  function setMode(m) {
+    if (state.step === 3) return;
+    const changed = m !== state.mode;
+    state.mode = m;
+    setSeg($('#modeSeg'), m);
+    $('#drawBlock').hidden = m !== 'draw';
+    $('#uploadWrap').hidden = m !== 'upload';
+    if (changed) {
+      invalidateResult();
+      if (state.drawing) toggleDraw(false);
+      if (m === 'upload' && state.upl) activatePlan(state.upl);
+      else { state.an = null; state.src = null; svg.innerHTML = ''; }
+      if (m === 'upload' && state.upl) { renderAreas(); updateDetectMsg(); }
+    }
     goStep(1);
   }
 
   $$('[data-action="upload"]').forEach(b => b.addEventListener('click', () => {
     scrollToEl($('#simulador'));
     if (state.step === 3) return;
-    fileInput.click();
+    setMode('upload');
+    if (!state.upl) fileInput.click();
   }));
-  $$('[data-action^="sample"]').forEach(b => b.addEventListener('click', () => {
+  $$('[data-action="draw"]').forEach(b => b.addEventListener('click', () => {
+    scrollToEl($('#simulador'));
     if (state.step === 3) return;
-    loadSample();
-    if (b.dataset.action === 'sample') scrollToEl($('#simulador'));
+    setMode('draw');
   }));
+  $$('[data-action="sample-inline"]').forEach(b => b.addEventListener('click', () => { if (state.step !== 3) loadSample(); }));
+  $$('[data-action="sample-draw"]').forEach(b => b.addEventListener('click', () => { if (state.step !== 3) loadSampleDrawing(); }));
   $('#removeFile').addEventListener('click', resetAll);
-  $('#restartBtn').addEventListener('click', () => { resetAll(); scrollToEl($('.sim-card')); });
+  $('#restartBtn').addEventListener('click', () => {
+    if (state.mode === 'draw') goStep(1);
+    else resetAll();
+    scrollToEl($('.sim-card'));
+  });
 
   /* =====================================================================
      Visualização (SVG)
@@ -537,15 +637,25 @@
     el('path', { d: `M${-s * .5} ${-s * .6}L${s * .7} 0L${-s * .5} ${s * .6}Z`, fill: '#fff' }, g);
   }
 
-  const currentPool = () => (state.manual.length ? P.manualComps(state.an, state.manual) : state.an.comps);
+  const currentPool = () => (state.manual.length && !state.an.vector ? P.manualComps(state.an, state.manual) : state.an.comps);
 
   function renderAreas() {
     if (!state.an || !$('#gAreas')) return;
     const g = $('#gAreas'), u = state.u;
     g.innerHTML = '';
     const pool = currentPool();
-    const wv = widthVal();
-    const mpc = wv && state.an.comps.length ? P.metersPerCell(state.an.comps, wv) : null;
+    if (state.an.vector) {
+      // planta desenhada: a imagem já traz cotas e áreas; só indica o acesso
+      pool.forEach(c => {
+        const b = P.bboxPx(state.an, c.bbox);
+        const edge = { bottom: [b.x + b.w / 2, b.y + b.h], top: [b.x + b.w / 2, b.y], left: [b.x, b.y + b.h / 2], right: [b.x + b.w, b.y + b.h / 2] }[state.front];
+        drawAccess(g, edge[0], edge[1], state.front);
+      });
+      $('#gDims').innerHTML = '';
+      return;
+    }
+    const wv = state.scaleBy === 'width' ? widthVal() : null;
+    const mpc = uploadMpc();
     const tol = state.an.gh * 0.15;
     const ordered = pool.slice().sort((a, b) => {
       const ay = (a.bbox.y0 + a.bbox.y1) / 2, by = (b.bbox.y0 + b.bbox.y1) / 2;
@@ -566,7 +676,7 @@
   function renderDims(pool, wv) {
     const g = $('#gDims');
     g.innerHTML = '';
-    if (!pool.length) return;
+    if (!pool.length || state.scaleBy === 'area') return;
     const u = state.u, b = P.bboxPx(state.an, P.unionBox(pool));
     let y = b.y - 20 * u;
     if (y < 26 * u) y = b.y + b.h + 20 * u;
@@ -598,7 +708,7 @@
     stage.classList.toggle('drawing', on);
     const b = $('#drawBtn');
     b.classList.toggle('on', on);
-    b.querySelector('span').textContent = on ? 'Concluir desenho' : 'Desenhar área manualmente';
+    b.querySelector('span').textContent = on ? 'Concluir marcação' : 'Marcar área manualmente';
     updateViewerText();
     if (on) toast('Clique e arraste sobre a planta para marcar cada terreno.');
   }
@@ -732,7 +842,7 @@
     const w = it.w, h = it.h, horiz = w >= h, sh = Math.min(w, h), lg = Math.max(w, h);
     const lot = state.result.lots[it.lot];
     const pr = [];
-    if (it.stacked) pr.push({ t: 'rect', x: sh * .16, y: -sh * .16, w, h, r: sh * .06, fill: shade(it.color, -.25), op: .55 });
+    if (it.stacked) pr.push({ t: 'rect', x: sh * .16, y: -sh * .16, w, h, r: sh * .06, fill: shade((it.upper || it).color, -.25), op: .55 });
     pr.push({ t: 'rect', x: 0, y: 0, w, h, r: sh * .06, fill: it.color, stroke: shade(it.color, -.3), sw: Math.max(.8, sh * .05) });
     const n = Math.max(4, Math.round(lg / (sh * .26)));
     const segs = [];
@@ -845,8 +955,10 @@
     const gl = el('g', null, g), gc = el('g', { id: 'gCtr' }, g), gt = el('g', { class: 'rlbl-layer' }, g);
 
     R.lots.forEach((L, i) => {
-      el('path', { d: L.path, fill: 'rgba(125,122,184,.10)', class: animate ? 'area-in' : null }, gl);
-      el('path', { d: L.outline, fill: 'none', stroke: '#7D7AB8', 'stroke-width': 2 * u, 'stroke-linecap': 'square', class: animate ? 'area-in' : null }, gl);
+      if (L.path) {
+        el('path', { d: L.path, fill: 'rgba(125,122,184,.10)', class: animate ? 'area-in' : null }, gl);
+        el('path', { d: L.outline, fill: 'none', stroke: '#7D7AB8', 'stroke-width': 2 * u, 'stroke-linecap': 'square', class: animate ? 'area-in' : null }, gl);
+      }
       if (L.cut) el('line', { x1: L.cut.x1, y1: L.cut.y1, x2: L.cut.x2, y2: L.cut.y2, stroke: '#7D7AB8', 'stroke-width': 2.2 * u, 'stroke-dasharray': `${12 * u} ${7 * u}` }, gl);
     });
 
@@ -860,7 +972,7 @@
     });
 
     R.lots.forEach((L, i) => {
-      const lbl = `Terreno ${pad2(i + 1)} · ${fmt(L.areaM2)} m²`;
+      const lbl = lotLabel(R, L, i);
       const above = L.bbox.y - 34 * u > 0;
       pill(gt, L.bbox.x, above ? L.bbox.y - 30 * u : L.bbox.y + 6 * u, lbl, { bg: '#516672', color: '#fff', size: 12 });
       drawAccess(gt, L.access.x, L.access.y, L.access.dir);
@@ -876,6 +988,13 @@
 
     select(-1);
     refreshConflicts();
+  }
+
+  function lotLabel(R, L, i) {
+    const name = R.lots.length > 1 ? `Terreno ${pad2(i + 1)}` : 'Terreno';
+    return R.vector
+      ? `${name} · ${fmt(L.terrainM2)} m²${R.builtM2 > 0.01 ? ` · disponível ${fmt(L.areaM2)} m²` : ''}`
+      : `${name} · ${fmt(L.areaM2)} m²`;
   }
 
   function refreshConflicts() {
@@ -898,17 +1017,60 @@
   /* =====================================================================
      Etapas
      ===================================================================== */
+  const drawOK = () => {
+    const g = window.PlanEditor.geo();
+    return g.terrainM2 >= 10 && g.availM2 >= 7;
+  };
+  const step1OK = () => (state.mode === 'draw' ? drawOK() : !!(state.upl && state.an && scaleOK()));
+
+  function updateStep1() {
+    $('#toStep2').disabled = !step1OK();
+    $('#frontField').hidden = state.mode === 'upload' && !state.upl;
+    $$('#stepper li').forEach(li => {
+      const s = +li.dataset.step;
+      li.classList.toggle('clickable', s !== state.step && canGo(s));
+    });
+  }
+
+  // planta desenhada -> imagem + grade para o planejador (refeito só quando o desenho muda)
+  function ensureVec() {
+    const E = window.PlanEditor, key = JSON.stringify(E.shapes());
+    if (!state.vec || state.vec.key !== key) {
+      const ex = E.exportPlan();
+      if (!ex) return false;
+      const an = P.fromVector(E.geo(), ex.frame);
+      if (!an.comps.length) return false;
+      state.vec = { key, canvas: ex.canvas, dataURL: ex.canvas.toDataURL('image/png'), an };
+    }
+    activatePlan(state.vec);
+    return true;
+  }
+
+  function refreshViewer() {
+    const editing = state.mode === 'draw' && state.step === 1;
+    $('.sim-viewer').classList.toggle('editing', editing);
+    window.PlanEditor.show(editing);
+    const hasPlan = !editing && !!state.an;
+    svg.toggleAttribute('hidden', !hasPlan);
+    $('#viewerEmpty').hidden = editing || hasPlan;
+  }
+
   function canGo(s) {
     if (state.step === 3) return false;
     if (s === 1) return true;
-    if (s === 2) return !!(state.an && widthVal());
+    if (s === 2) return step1OK();
     if (s === 4) return !!state.result;
     return false;
   }
 
   function goStep(n, opt = {}) {
     const prev = state.step;
+    if (n >= 2 && state.mode === 'draw' && (prev === 1 || !state.an) && !ensureVec()) {
+      toast('Não foi possível usar o desenho: confira se o terreno tem área disponível suficiente.', 'err');
+      n = 1;
+    }
     state.step = n;
+    refreshViewer();
     $$('#stepper li').forEach(li => {
       const s = +li.dataset.step;
       li.classList.toggle('is-active', s === n);
@@ -932,6 +1094,8 @@
     }
     if (n === 4 && prev !== 4 && opt.render) renderResult(!!opt.animate);
     if (n !== 1 && state.drawing) toggleDraw(false);
+    if (n === 2) updatePreview();
+    updateStep1();
     updateViewerText();
     if (opt.scroll && window.innerWidth < 980) scrollToEl($('.sim-card'));
   }
@@ -946,20 +1110,30 @@
   $$('[data-go]').forEach(b => b.addEventListener('click', () => goStep(+b.dataset.go, { scroll: true })));
 
   $('#toStep2').addEventListener('click', () => {
-    if (!widthVal()) { toast('Informe a largura do terreno em metros.', 'err'); $('#widthM').focus(); return; }
+    if (state.mode === 'draw') {
+      const g = window.PlanEditor.geo();
+      if (g.terrainM2 < 10) return toast('Desenhe o terreno (mínimo de 10 m²) antes de continuar.', 'err');
+      if (g.availM2 < 7) return toast('Não há área disponível: as edificações ocupam todo o terreno.', 'err');
+    } else if (!scaleOK()) {
+      toast(state.scaleBy === 'area' ? 'Informe a área total do terreno em m².' : 'Informe a largura do terreno em metros.', 'err');
+      (state.scaleBy === 'area' ? $('#areaM') : $('#widthM')).focus();
+      return;
+    }
     goStep(2, { scroll: true });
   });
 
   function updateViewerText() {
     const t = $('#viewerTitle'), h = $('#viewerHint');
-    $('.viewer-bar').classList.toggle('live', !!state.an);
+    const drawing = state.mode === 'draw';
+    $('.viewer-bar').classList.toggle('live', !!state.an || (drawing && window.PlanEditor.shapes().length > 0));
+    if (drawing && state.step === 1) { t.textContent = 'Desenho da planta'; h.textContent = state.edHint; return; }
     if (!state.an) { t.textContent = 'Visualização da planta'; h.textContent = 'Formatos aceitos: PDF, JPG, PNG e WEBP. Você também pode arrastar o arquivo para cá.'; return; }
     if (state.step === 1) {
       t.textContent = 'Planta enviada · áreas detectadas';
-      h.textContent = state.drawing ? 'Clique e arraste sobre a planta para desenhar cada terreno.' : 'Em laranja: áreas livres identificadas. A cota indica a largura usada como escala.';
+      h.textContent = state.drawing ? 'Clique e arraste sobre a planta para marcar cada terreno.' : (state.scaleBy === 'area' ? 'Em laranja: áreas livres identificadas. A área total informada calibra a escala.' : 'Em laranja: áreas livres identificadas. A cota indica a largura usada como escala.');
     } else if (state.step === 2) {
-      t.textContent = 'Planta enviada · áreas detectadas';
-      h.textContent = 'Preencha os dados do projeto para gerar a distribuição.';
+      t.textContent = drawing ? 'Planta desenhada' : 'Planta enviada · áreas detectadas';
+      h.textContent = 'Informe a finalidade e a quantidade de trabalhadores para gerar a distribuição.';
     } else if (state.step === 3) {
       t.textContent = 'Analisando a planta…';
       h.textContent = 'Identificando limites, obstáculos e área útil.';
@@ -973,52 +1147,65 @@
      Geração da proposta
      ===================================================================== */
   function readForm() {
-    const widthM = widthVal();
-    if (!widthM) { toast('Informe a largura do terreno (passo 1).', 'err'); goStep(1); $('#widthM').focus(); return null; }
+    const upload = state.mode === 'upload';
+    if (upload && !scaleOK()) {
+      toast(state.scaleBy === 'area' ? 'Informe a área total do terreno (passo 1).' : 'Informe a largura do terreno (passo 1).', 'err');
+      goStep(1);
+      return null;
+    }
     if (!state.purpose) {
       toast('Selecione a finalidade dos containers.', 'err');
       chipsEl.classList.remove('shake'); void chipsEl.offsetWidth; chipsEl.classList.add('shake');
       return null;
     }
-    const lots = clampInt($('#lotsN').value, 1, 6);
-    const count = clampInt($('#countN').value, 1, 80);
-    $('#lotsN').value = lots; $('#countN').value = count;
+    const workers = workersVal();
+    $('#workersN').value = workers;
     return {
-      lots, count, widthM,
+      workers,
+      widthM: upload && state.scaleBy === 'width' ? widthVal() : null,
+      areaM2: upload && state.scaleBy === 'area' ? areaVal() : null,
       purpose: state.purpose,
       purposeText: state.purpose === 'outro' ? $('#purposeOther').value.trim() : '',
-      size: state.size, front: state.front,
-      manual: state.manual.slice(),
+      front: state.front,
+      manual: upload ? state.manual.slice() : [],
       desc: $('#desc').value.trim()
     };
   }
 
   async function generate() {
-    if (state.busy || !state.an) return;
+    if (state.busy) return;
+    if (state.mode === 'draw' && !ensureVec()) { toast('Desenhe o terreno antes de gerar a proposta.', 'err'); goStep(1); return; }
+    if (!state.an) return;
     const o = readForm();
     if (!o) return;
-    state.busy = true;
-    goStep(3, { scroll: true });
-    const label = o.purposeText || P.PURPOSES[o.purpose].label;
-    $('#pPurpose').textContent = label;
 
     let res;
     try {
       res = P.plan(state.an, o);
     } catch (err) {
       console.error(err);
-      state.busy = false;
-      goStep(2);
-      toast('Não foi possível analisar esta planta. Tente desenhar a área do terreno manualmente.', 'err');
+      toast(state.mode === 'draw'
+        ? 'Não foi possível distribuir os módulos neste desenho. Confira o terreno e as edificações.'
+        : 'Não foi possível analisar esta planta. Tente marcar a área do terreno manualmente.', 'err');
       return;
     }
+    if (res.noFit || !res.items.length) {
+      const minDim = `${fmt(P.SIZES['3'].L + 2 * res.setback, 1)} × ${fmt(P.MOD_W + 2 * res.setback, 1)} m`;
+      toast(`Nenhum módulo cabe na área disponível. É preciso um espaço livre de pelo menos ${minDim}.`, 'err');
+      return;
+    }
+
+    state.busy = true;
+    goStep(3, { scroll: true });
+    $('#pPurpose').textContent = o.purposeText || P.PURPOSES[o.purpose].label;
+    $('#pWorkers').textContent = plural(o.workers, 'trabalhador', 'trabalhadores');
 
     stage.classList.add('scanning');
     const items = $$('#progressList li');
     items.forEach(li => { li.className = ''; });
     const fill = $('#progressFill');
     fill.style.width = '0';
-    const dt = reduced ? 80 : 560;
+    const dt = reduced ? 80 : 520;
     for (let i = 0; i < items.length; i++) {
       items[i].className = 'run';
       fill.style.width = ((i + .5) / items.length * 100) + '%';
@@ -1037,28 +1224,36 @@
     goStep(4, { render: true, animate: true });
     $('#report').hidden = false;
     setAttachAvailable(true);
-    if (res.unplaced) toast(`Atenção: ${res.unplaced} container(s) não couberam na área útil.`, 'err');
+    if (res.unplaced) toast(`Atenção: ${plural(res.unplaced, 'módulo não coube', 'módulos não couberam')} na área disponível.`, 'err');
   }
   $('#generateBtn').addEventListener('click', generate);
+
+  const legendSizes = l => P.sizesText(l.bySize);
 
   function fillPane4() {
     const R = state.result, o = state.opts;
     const label = o.purposeText || R.purposeLabel;
-    $('#resTitle').textContent = `${label} · ${R.units} container${R.units !== 1 ? 's' : ''}`;
-    $('#resSub').textContent = `Módulos de ${R.sizeLabel} (${R.sizeFeet}) em disposição ${R.layoutName}, em ${R.lots.length} terreno${R.lots.length !== 1 ? 's' : ''}.`;
+    $('#resTitle').textContent = `${label} · ${plural(R.units, 'container', 'containers')}`;
+    $('#resSub').textContent = `Estrutura para ${plural(R.workers, 'trabalhador', 'trabalhadores')}, com módulos de ${R.sizeLabel} em disposição ${R.layoutName}` +
+      (R.lots.length > 1 ? `, em ${R.lots.length} terrenos.` : '.');
     const stats = [
       ['Containers', R.unplaced ? `${R.units} de ${R.requested}` : String(R.units), true],
-      ['Módulo', R.sizeLabel + (R.autoSize ? ' · auto' : '')],
-      ['Área útil', `${fmt(R.areaM2)} m²`],
+      ['Trabalhadores', String(R.workers)],
+      R.vector && R.builtM2 > 0.01 ? ['Terreno', `${fmt(R.terrainM2)} m²`] : ['Terrenos', String(R.lots.length)],
+      [R.vector ? 'Disponível' : 'Área útil', `${fmt(R.areaM2)} m²`],
       ['Ocupação', `${fmt(R.occupancy * 100)}%`],
-      ['Área livre', `${fmt(R.freeM2)} m²`],
-      ['Terrenos', String(R.lots.length)]
+      ['Área livre', `${fmt(R.freeM2)} m²`]
     ];
     $('#stats').innerHTML = stats.map(([k, v, hl]) => `<div class="stat${hl ? ' hl' : ''}"><small>${k}</small><strong>${esc(v)}</strong></div>`).join('');
-    $('#legend').innerHTML = R.legend.map(l => `<li><span class="sw" style="background:${l.color}"></span>${esc(l.name)}<b>${l.count}</b></li>`).join('');
+    $('#legend').innerHTML = R.legend.map(l => `<li title="${esc(legendSizes(l))}"><span class="sw" style="background:${l.color}"></span>${esc(l.name)}<b>${l.count}</b></li>`).join('');
     state.baseAlerts = [];
-    if (R.stackedCount) state.baseAlerts.push(`${R.stackedCount} container${R.stackedCount > 1 ? 's foram posicionados' : ' foi posicionado'} em 2º nível (empilhado, marcado com 2×) para atender à quantidade solicitada.`);
-    if (R.unplaced) state.baseAlerts.push(`${R.unplaced} container${R.unplaced > 1 ? 's não couberam' : ' não coube'} na área útil. Considere módulos menores, outra área ou reduzir a quantidade.`);
+    if (R.stackedCount) state.baseAlerts.push(`${plural(R.stackedCount, 'módulo foi posicionado', 'módulos foram posicionados')} em 2º nível (empilhado, marcado com 2×) para atender todo o programa na área disponível.`);
+    if (R.unplaced) {
+      const uses = [...new Set(R.unplacedUses)].join(', ');
+      state.baseAlerts.push(`${plural(R.unplaced, 'módulo não coube', 'módulos não couberam')} na área disponível (${uses}). Considere ampliar a área, remover edificações ou dividir o atendimento em turnos.`);
+    }
+    if (R.noTwelve) state.baseAlerts.push('O terreno não comporta módulos de 12 m: o programa foi montado com módulos de 6 m e 3 m.');
+    else if (!R.stackedCount && !R.unplaced && R.footM2 > R.areaM2 * 0.6) state.baseAlerts.push('A área disponível é justa para o programa: confira acessos e circulação antes de fechar o projeto.');
   }
 
   function needNotes(desc, R, o) {
@@ -1072,7 +1267,7 @@
     if (/empilh|andar|pavim|dois nive|2 nive/.test(t) && !R.stackedCount) notes.push('Os containers Mehta são empilháveis: é possível dobrar a capacidade usando a mesma projeção no terreno.');
     if (/rapid|urgen|prazo|imediat/.test(t)) notes.push('Os módulos chegam prontos (plug and play): após a entrega, basta descarregar, posicionar e conectar.');
     if (/sustent|ambient|ecolog|verde/.test(t)) notes.push('A construção industrializada gera menos resíduos e permite desmontar e reaproveitar a estrutura em outro local.');
-    if (/\b\d+\s*(operario|funcionario|pessoa|colaborador|trabalhador|aluno|leito)/.test(t)) notes.push('Para o número de pessoas informado, nossa equipe confirma o dimensionamento de sanitários e áreas de apoio conforme as normas aplicáveis.');
+    if (/turno/.test(t)) notes.push('Com trabalho em turnos, refeitório e vestiários podem ser compartilhados: nossa equipe ajusta o dimensionamento ao número de pessoas por turno.');
     if (!notes.length) notes.push('Estrutura 100% metálica, desmontável e transportável, entregue com instalações elétricas e hidráulicas prontas.');
     return notes.slice(0, 4);
   }
@@ -1082,38 +1277,57 @@
     const label = o.purposeText || R.purposeLabel;
     const frontTxt = { bottom: 'parte inferior', top: 'parte superior', left: 'lado esquerdo', right: 'lado direito' }[o.front];
     const nL = R.lots.length, d = R.detected;
-    const src = R.manual
-      ? (d === 1 ? 'utilizamos a área que você desenhou' : 'utilizamos as áreas que você desenhou')
-      : R.fallback
-        ? 'consideramos a área total desenhada (não foram encontrados limites fechados)'
-        : (d === 1 ? 'identificamos 1 área livre delimitada' : `identificamos ${d} áreas livres delimitadas`);
-    let s = `Analisamos a planta enviada e ${src}. Considerando ${nL} terreno${nL > 1 ? 's' : ''}, com área útil estimada de ${fmt(R.areaM2)} m² (escala calibrada por ${fmt(o.widthM, o.widthM % 1 ? 1 : 0)} m de largura), propomos ${R.units} container${R.units > 1 ? 's' : ''} de ${R.sizeLabel} em disposição ${R.layoutName} para uso como ${label.toLowerCase()}.`;
-    if (R.autoSize) s += ` O módulo de ${R.sizeLabel} foi escolhido automaticamente por atender à quantidade com o melhor aproveitamento do espaço.`;
-    s += ` A ocupação resultante é de ${fmt(R.occupancy * 100)}% da área útil, preservando cerca de ${fmt(R.freeM2)} m² livres.`;
+    let s;
+    if (R.vector) {
+      s = `A partir da planta desenhada, o terreno soma ${fmt(R.terrainM2)} m²`;
+      s += R.builtM2 > 0.01 ? `, dos quais ${fmt(R.builtM2)} m² já estão edificados — restam ${fmt(R.areaM2)} m² disponíveis para os containers.` : ', integralmente disponível para os containers.';
+    } else {
+      const src = R.manual
+        ? (d === 1 ? 'utilizamos a área que você marcou' : 'utilizamos as áreas que você marcou')
+        : R.fallback
+          ? 'consideramos a área total desenhada (não foram encontrados limites fechados)'
+          : (d === 1 ? 'identificamos 1 área livre delimitada' : `identificamos ${d} áreas livres delimitadas`);
+      const cal = o.areaM2 ? `escala calibrada pela área total de ${fmt(o.areaM2)} m²` : `escala calibrada por ${fmt(o.widthM, o.widthM % 1 ? 1 : 0)} m de largura`;
+      s = `Analisamos a planta enviada e ${src}, com área útil estimada de ${fmt(R.areaM2)} m² (${cal})${nL > 1 ? ` em ${nL} terrenos` : ''}.`;
+    }
+    s += ` Para ${plural(R.workers, 'trabalhador', 'trabalhadores')} em uso como ${label.toLowerCase()}, o programa soma ${plural(R.requested, 'módulo', 'módulos')}`;
+    s += R.unplaced ? `, dos quais ${R.units} foram implantados` : `, implantados`;
+    s += ` em disposição ${R.layoutName}, com ocupação de ${fmt(R.occupancy * 100)}% e cerca de ${fmt(R.freeM2)} m² livres.`;
     $('#repSummary').textContent = s;
 
+    $('#repSizingSub').textContent = `Programa calculado para ${plural(R.workers, 'trabalhador', 'trabalhadores')}, considerando a finalidade, a área disponível e os módulos que cabem no terreno (${R.fit.map(k => P.SIZES[k].label).join(', ')}).`;
+    $('#repSizing').innerHTML = R.needs.map(nd => {
+      const miss = R.unplacedUses.filter(u => u === nd.use).length;
+      return `<li><span class="sw" style="background:${nd.color}"></span><strong>${esc(nd.use)}</strong><span class="mods">${esc(P.sizesText(nd.bySize))}</span>` +
+        `<small>${esc(nd.crit || '')}${miss ? ` <span class="warn">· ${plural(miss, 'módulo não coube', 'módulos não couberam')}</span>` : ''}</small></li>`;
+    }).join('');
+
     const why = PP.why.slice();
-    why.push(`Afastamento mínimo de ${fmt(R.setback, 1)} m das divisas, de edificações existentes e de obstáculos identificados na planta.`);
+    why.push(`Afastamento mínimo de ${fmt(R.setback, 1)} m das divisas, de edificações existentes e de obstáculos ${R.vector ? 'desenhados' : 'identificados na planta'}.`);
     why.push(`Faixa de acesso de 4 m mantida livre na frente de cada terreno (${frontTxt} da planta).`);
-    if (nL > 1) why.push('Quantidade dividida entre os terrenos proporcionalmente à área útil de cada um.');
+    if (nL > 1) why.push('Módulos divididos entre os terrenos proporcionalmente à área disponível de cada um.');
     $('#repWhy').innerHTML = why.map(w => `<li>${esc(w)}</li>`).join('');
 
     if (o.desc) { $('#repNeedWrap').hidden = false; $('#repNeed').textContent = `“${o.desc}”`; }
     else $('#repNeedWrap').hidden = true;
     $('#repNotes').innerHTML = needNotes(o.desc || '', R, o).map(n => `<li><svg class="ic"><use href="#i-info"/></svg><span>${esc(n)}</span></li>`).join('');
 
-    const rows = R.legend.map(l => `<tr><td><span class="sw" style="background:${l.color}"></span>${esc(l.name)}</td><td>${l.count}</td><td>${R.sizeLabel}</td><td>${[...l.lots].sort((a, b) => a - b).map(i => 'T' + pad2(i + 1)).join(', ')}</td></tr>`).join('');
+    const rows = R.legend.map(l => `<tr><td><span class="sw" style="background:${l.color}"></span>${esc(l.name)}</td><td>${l.count}</td><td>${esc(legendSizes(l))}</td><td>${[...l.lots].sort((a, b) => a - b).map(i => 'T' + pad2(i + 1)).join(', ')}</td></tr>`).join('');
     $('#repTable').innerHTML = rows + `<tr><td><b>Total</b></td><td>${R.units}</td><td></td><td></td></tr>`;
 
     const kv = [
       ['Finalidade', label],
-      ['Disposição', R.layoutName],
-      ['Área útil', `${fmt(R.areaM2)} m²`],
-      ['Área ocupada', `${fmt(R.occupiedM2)} m²`],
-      ['Taxa de ocupação', `${fmt(R.occupancy * 100, 1)}%`],
-      ['Afastamento das divisas', `${fmt(R.setback, 1)} m`]
+      ['Trabalhadores', String(R.workers)],
+      ['Disposição', R.layoutName]
     ];
+    if (R.vector) {
+      kv.push(['Área do terreno', `${fmt(R.terrainM2)} m²`]);
+      if (R.builtM2 > 0.01) kv.push(['Área edificada existente', `${fmt(R.builtM2)} m²`]);
+      kv.push(['Área disponível', `${fmt(R.areaM2)} m²`]);
+    } else kv.push(['Área útil', `${fmt(R.areaM2)} m²`]);
+    kv.push(['Área ocupada', `${fmt(R.occupiedM2)} m²`], ['Taxa de ocupação', `${fmt(R.occupancy * 100, 1)}%`], ['Afastamento das divisas', `${fmt(R.setback, 1)} m`]);
     if (R.stackedCount) kv.push(['Módulos em 2º nível', String(R.stackedCount)]);
+    if (R.unplaced) kv.push(['Módulos não implantados', String(R.unplaced)]);
     $('#repKv').innerHTML = kv.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
   }
 
@@ -1158,15 +1372,17 @@
     g.drawImage(state.src, 0, 0, W, H);
 
     R.lots.forEach(L => {
-      g.fillStyle = 'rgba(125,122,184,.10)'; g.fill(new Path2D(L.path));
-      g.strokeStyle = '#7D7AB8'; g.lineWidth = 2 * u; g.lineCap = 'square'; g.stroke(new Path2D(L.outline)); g.lineCap = 'butt';
+      if (L.path) {
+        g.fillStyle = 'rgba(125,122,184,.10)'; g.fill(new Path2D(L.path));
+        g.strokeStyle = '#7D7AB8'; g.lineWidth = 2 * u; g.lineCap = 'square'; g.stroke(new Path2D(L.outline)); g.lineCap = 'butt';
+      }
       g.strokeStyle = '#7D7AB8';
       if (L.cut) { g.setLineDash([12 * u, 7 * u]); g.lineWidth = 2.2 * u; g.beginPath(); g.moveTo(L.cut.x1, L.cut.y1); g.lineTo(L.cut.x2, L.cut.y2); g.stroke(); g.setLineDash([]); }
     });
     R.items.forEach((it, i) => { g.save(); g.translate(it.x, it.y); paintCanvas(g, ctrPrims(it, i)); g.restore(); });
     R.lots.forEach((L, i) => {
       const above = L.bbox.y - 34 * u > 0;
-      canvasPill(g, L.bbox.x, above ? L.bbox.y - 30 * u : L.bbox.y + 6 * u, `Terreno ${pad2(i + 1)} · ${fmt(L.areaM2)} m²`, { bg: '#516672', color: '#fff', size: 12 });
+      canvasPill(g, L.bbox.x, above ? L.bbox.y - 30 * u : L.bbox.y + 6 * u, lotLabel(R, L, i), { bg: '#516672', color: '#fff', size: 12 });
       if (L.free) canvasPill(g, L.free.x, L.free.y, R.freeLabel, { anchor: 'middle', vmiddle: true, bg: 'rgba(255,255,255,.94)', stroke: '#C5C3E0', color: '#516672', size: 11.5 });
       const s = 9 * u, off = s * 1.9;
       const map = { bottom: [0, -off, -Math.PI / 2], top: [0, off, Math.PI / 2], left: [off, 0, 0], right: [-off, 0, Math.PI] };
@@ -1197,7 +1413,7 @@
     g.fillStyle = '#2B2F33'; g.font = `900 ${band * .16}px Mulish, Arial, sans-serif`;
     g.fillText('PROPOSTA DE DISTRIBUIÇÃO DE CONTAINERS', tx, H + band * .45);
     g.fillStyle = '#6B7076'; g.font = `600 ${band * .125}px Mulish, Arial, sans-serif`;
-    const line2 = `${label} · ${R.units} containers de ${R.sizeLabel} · ${R.lots.length} terreno${R.lots.length > 1 ? 's' : ''} · ocupação de ${fmt(R.occupancy * 100)}%`;
+    const line2 = `${label} · ${plural(R.workers, 'trabalhador', 'trabalhadores')} · ${plural(R.units, 'container', 'containers')} (${R.sizeLabel}) · ocupação de ${fmt(R.occupancy * 100)}%`;
     g.fillText(line2, tx, H + band * .7);
     const leftEnd = tx + Math.max(g.measureText(line2).width, (g.font = `900 ${band * .16}px Mulish, Arial, sans-serif`, g.measureText('PROPOSTA DE DISTRIBUIÇÃO DE CONTAINERS').width));
     g.font = `600 ${band * .11}px Mulish, Arial, sans-serif`;
@@ -1234,7 +1450,7 @@
   function summaryLine() {
     const R = state.result, o = state.opts;
     if (!R) return '';
-    return `${o.purposeText || R.purposeLabel} · ${R.units} × ${R.sizeLabel}`;
+    return `${o.purposeText || R.purposeLabel} · ${plural(R.workers, 'trabalhador', 'trabalhadores')} · ${plural(R.units, 'container', 'containers')}`;
   }
 
   $('#quoteBtn').addEventListener('click', () => {
@@ -1243,8 +1459,12 @@
     const lines = [
       'Olá! Gerei uma proposta no simulador de layout:',
       `• Finalidade: ${o.purposeText || R.purposeLabel}`,
-      `• ${R.units} containers de ${R.sizeLabel} em ${R.lots.length} terreno(s), disposição ${R.layoutName}`,
-      `• Área útil estimada: ${fmt(R.areaM2)} m² · ocupação ${fmt(R.occupancy * 100)}%`
+      `• Trabalhadores: ${R.workers}`,
+      `• ${plural(R.units, 'container', 'containers')} (${R.sizeLabel}) em disposição ${R.layoutName}`,
+      ...R.legend.map(l => `   – ${l.name}: ${P.sizesText(l.bySize)}`),
+      R.vector
+        ? `• Terreno de ${fmt(R.terrainM2)} m²${R.builtM2 > 0.01 ? ` (${fmt(R.builtM2)} m² edificados)` : ''} · disponível ${fmt(R.areaM2)} m² · ocupação ${fmt(R.occupancy * 100)}%`
+        : `• Área útil estimada: ${fmt(R.areaM2)} m² · ocupação ${fmt(R.occupancy * 100)}%`
     ];
     if (o.desc) lines.push(`Necessidade: ${o.desc}`);
     $('#cfMsg').value = lines.join('\n');
@@ -1272,5 +1492,12 @@
   /* =====================================================================
      Estado inicial
      ===================================================================== */
+  window.PlanEditor.init({
+    stage, toast,
+    onHint: t => { state.edHint = t; if (state.mode === 'draw' && state.step === 1) updateViewerText(); },
+    onChange: () => {
+      if (state.mode === 'draw') { invalidateResult(); updateStep1(); updatePreview(); updateViewerText(); }
+    }
+  });
   goStep(1);
 })();

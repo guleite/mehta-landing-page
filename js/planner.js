@@ -2,72 +2,123 @@
  * Mehta · Motor de análise de planta e distribuição de containers
  * --------------------------------------------------------------
  * Roda 100% no navegador:
- *  1. lê a imagem da planta e separa "tinta" (linhas, textos, hachuras) do fundo;
+ *  1. lê a imagem da planta e separa "tinta" (linhas, textos, hachuras) do fundo,
+ *     ou recebe a planta desenhada pelo usuário (terreno e edificações em metros);
  *  2. identifica regiões livres fechadas (terrenos / lotes) e obstáculos;
- *  3. converte pixels em metros a partir da largura informada pelo usuário;
+ *  3. dimensiona a estrutura (sanitários, vestiários, refeitório…) pela quantidade de
+ *     trabalhadores e pela finalidade, escolhendo o tamanho de cada módulo;
  *  4. distribui os containers conforme a finalidade (perimetral, fileiras, blocos…).
  */
 (function (root) {
   'use strict';
 
   const MOD_W = 2.44; // largura padrão dos módulos (m)
+  // L = comprimento externo; A = área interna útil aproximada
   const SIZES = {
-    '3':  { L: 2.99,  label: '3 m',  feet: '10 pés' },
-    '6':  { L: 6.06,  label: '6 m',  feet: '20 pés' },
-    '12': { L: 12.19, label: '12 m', feet: '40 pés' }
+    '3':  { L: 2.99,  A: 6.5,  label: '3 m',  feet: '10 pés' },
+    '6':  { L: 6.06,  A: 13.5, label: '6 m',  feet: '20 pés' },
+    '12': { L: 12.19, A: 28,   label: '12 m', feet: '40 pés' }
+  };
+  const SIZE_ORDER = ['12', '6', '3'];
+
+  const C = {
+    orange: '#FF7300', slate: '#516672', indigo: '#7D7AB8', amber: '#E9A23B', blue: '#4F8CC9',
+    green: '#2E9C6A', brown: '#B8571B', graphite: '#4A4A4A', teal: '#2F9E9A', rose: '#C8577A'
   };
 
-  const C = { orange: '#FF7300', slate: '#516672', indigo: '#7D7AB8', amber: '#E9A23B' };
+  /* ------------------------------------------------------------------ dimensionamento */
+
+  const ceil = Math.ceil;
+  const plural = (n, s, p) => n + ' ' + (n === 1 ? s : (p || s + 's'));
+  const turnsFor = w => (w <= 60 ? 1 : w <= 150 ? 2 : 3);
+
+  // necessidade descrita por área (m²), por unidades (camas, chuveiros…) ou por módulos fixos
+  const areaNeed = (use, color, m2, crit, sizes) => ({ use, color, kind: 'area', m2, crit, sizes: sizes || ['12', '6', '3'] });
+  const unitNeed = (use, color, n, per, crit) => ({ use, color, kind: 'units', n, per, crit });
+  const fixedNeed = (use, color, size, n, crit) => ({ use, color, kind: 'fixed', size, n, crit });
+
+  const SAN = { '6': 4, '3': 1 }; // conjuntos de bacia + lavatório por módulo
+  const SHW = { '6': 4, '3': 2 }; // chuveiros por módulo
+
+  function sanit(w, per, min, use) {
+    const n = Math.max(min || 1, ceil(w / per));
+    return unitNeed(use || 'Sanitário', C.indigo, n, SAN, `${plural(n, 'conjunto')} de bacia e lavatório: 1 a cada ${per} pessoas${min > 1 ? `, mínimo de ${min} (masculino e feminino)` : ''}`);
+  }
+  function shower(w, use) {
+    const n = ceil(w / 10);
+    return unitNeed(use || 'Vestiário com chuveiros', C.blue, n, SHW, `${plural(n, 'chuveiro')} (1 a cada 10 trabalhadores) e armários individuais`);
+  }
 
   const PURPOSES = {
     canteiro: {
       label: 'Canteiro de obra', icon: 'i-helmet', strategy: 'perimeter', gap: 1.0, setback: 1.0, stack: true,
-      autoSizes: ['6', '3'], layoutName: 'perimetral', freeLabel: 'Pátio de manobra e materiais',
-      mix: [
-        { name: 'Escritório de obra', color: C.slate, share: .3 },
-        { name: 'Almoxarifado', color: C.orange, share: .3 },
-        { name: 'Vestiário / WC', color: C.indigo, share: .2 },
-        { name: 'Refeitório', color: C.amber, share: .2 }
-      ], mixMode: 'block',
+      layoutName: 'perimetral', freeLabel: 'Pátio de manobra e materiais', mixMode: 'block',
+      hint: 'Considere o pico de trabalhadores na obra (próprios e terceirizados).',
+      program(w) {
+        const adm = Math.max(2, ceil(w / 15)), tr = turnsFor(w), seats = ceil(w / tr);
+        const n = [];
+        if (w >= 30) n.push(fixedNeed('Portaria / guarita', C.graphite, '3', 1, 'controle de acesso de pessoas e materiais (a partir de 30 trabalhadores)'));
+        n.push(areaNeed('Escritório de obra', C.slate, adm * 5, `${plural(adm, 'posto')} de engenharia e administração × 5 m²`, ['6', '12', '3']));
+        n.push(fixedNeed('Almoxarifado', C.brown, '6', Math.max(1, ceil(w / 50)), '1 módulo de 6 m a cada 50 trabalhadores'));
+        if (w >= 50) n.push(fixedNeed('Ambulatório', C.green, '6', 1, 'primeiros socorros (recomendado a partir de 50 trabalhadores)'));
+        n.push(areaNeed('Refeitório', C.amber, seats * 1.2, `${plural(seats, 'lugar', 'lugares')}${tr > 1 ? ` por turno (${tr} turnos)` : ''} × 1,2 m²`, ['12', '6']));
+        n.push(shower(w));
+        n.push(sanit(w, 20, 1));
+        return n;
+      },
       why: [
         'Containers junto às divisas, liberando o miolo do terreno para manobra de caminhões, estoque de materiais e frente de obra.',
-        'Escritório de obra posicionado próximo ao acesso, para controle de entrada e recebimento de materiais.',
-        'Vestiários e refeitório agrupados em sequência, concentrando as ligações hidrossanitárias.'
+        'Portaria e escritório de obra posicionados próximos ao acesso, para controle de entrada e recebimento de materiais.',
+        'Vestiários, sanitários e refeitório agrupados em sequência, concentrando as ligações hidrossanitárias.'
       ]
     },
     escritorio: {
       label: 'Escritório', icon: 'i-briefcase', strategy: 'rows', k: 2, gapAlong: 1.2, corridor: 2.5, start: 'front', setback: 1.0, stack: true,
-      autoSizes: ['6', '3'], layoutName: 'em blocos acoplados', freeLabel: 'Área livre / estacionamento',
-      mix: [
-        { name: 'Escritório', color: C.orange, share: .8 },
-        { name: 'Copa / WC', color: C.indigo, share: .2 }
-      ], mixMode: 'spread',
+      layoutName: 'em blocos acoplados', freeLabel: 'Área livre / estacionamento', mixMode: 'spread',
+      hint: 'Pessoas que trabalham no escritório ao mesmo tempo.',
+      program(w) {
+        const n = [areaNeed('Escritório', C.orange, w * 6, `${plural(w, 'posto')} de trabalho × 6 m²`, ['12', '6', '3'])];
+        if (w >= 6) n.push(fixedNeed('Sala de reunião', C.slate, w >= 25 ? '12' : '6', 1, w >= 25 ? 'reuniões de até 12 pessoas' : 'reuniões de até 6 pessoas'));
+        n.push(fixedNeed('Copa', C.amber, w > 20 ? '6' : '3', Math.max(1, ceil(w / 40)), 'apoio para café e refeições rápidas'));
+        n.push(sanit(w, 20, w > 10 ? 2 : 1));
+        return n;
+      },
       why: [
         'Módulos acoplados lado a lado formando salas maiores, com corredores de circulação de 2,5 m entre os blocos.',
         'Conjunto implantado próximo ao acesso, reduzindo o percurso de colaboradores e clientes.',
-        'Módulos de copa e WC distribuídos entre os escritórios para atender todo o conjunto.'
+        'Copa, sanitários e sala de reunião distribuídos entre os escritórios para atender todo o conjunto.'
       ]
     },
     alojamento: {
       label: 'Alojamento', icon: 'i-bed', strategy: 'rows', k: 1, gapAlong: 1.5, corridor: 3.0, start: 'back', setback: 1.5, stack: true,
-      autoSizes: ['12', '6', '3'], layoutName: 'em fileiras ventiladas', freeLabel: 'Área de convivência',
-      mix: [
-        { name: 'Dormitório', color: C.orange, share: .75 },
-        { name: 'Sanitário / vestiário', color: C.indigo, share: .25 }
-      ], mixMode: 'spread',
+      layoutName: 'em fileiras ventiladas', freeLabel: 'Área de convivência', mixMode: 'spread',
+      hint: 'Trabalhadores que vão dormir no alojamento.',
+      program(w) {
+        const n = [unitNeed('Dormitório', C.orange, w, { '12': 8, '6': 4 }, `${plural(w, 'cama')} em beliches (até 8 por módulo de 12 m, ≈ 3,5 m² por pessoa)`)];
+        n.push(sanit(w, 20, 1));
+        n.push(shower(w, 'Banheiro com chuveiros'));
+        if (w >= 8) n.push(fixedNeed('Lavanderia', C.teal, w > 40 ? '6' : '3', 1, 'lavagem e secagem de roupas'));
+        if (w >= 20) n.push(areaNeed('Convivência', C.amber, w * 1.0, `sala de convivência e TV, 1 m² por pessoa`, ['12', '6']));
+        return n;
+      },
       why: [
         'Fileiras com afastamento de 3 m entre módulos, garantindo ventilação cruzada e iluminação natural.',
         'Dormitórios implantados nos fundos do terreno, longe do acesso e do ruído da rua.',
-        'Módulos sanitários intercalados aos dormitórios para reduzir deslocamentos.'
+        'Módulos sanitários e de banho intercalados aos dormitórios para reduzir deslocamentos.'
       ]
     },
     deposito: {
       label: 'Depósito / Almoxarifado', icon: 'i-box', strategy: 'rows', k: 1, gapAlong: 0.6, corridor: 8.0, start: 'back', setback: 1.0, stack: false,
-      autoSizes: ['6', '12', '3'], layoutName: 'linear com pátio de carga', freeLabel: 'Área de manobra e carga',
-      mix: [
-        { name: 'Depósito', color: C.orange, share: .85 },
-        { name: 'Controle', color: C.slate, share: .15 }
-      ], mixMode: 'block',
+      layoutName: 'linear com pátio de carga', freeLabel: 'Área de manobra e carga', mixMode: 'block',
+      hint: 'Funcionários que trabalham no depósito (o volume de armazenagem é calculado pela área disponível).',
+      program(w, ctx) {
+        const storeM2 = Math.max(28, ctx.availM2 * 0.22);
+        const eq = Math.max(2, Math.min(80, Math.round(storeM2 / 14.8))); // em módulos de 6 m
+        const n = [unitNeed('Depósito', C.orange, eq, { '12': 2, '6': 1 }, `≈ ${Math.round(storeM2)} m² de armazenagem (22% da área disponível), preservando o pátio de manobra`)];
+        n.push(fixedNeed('Escritório / controle', C.slate, w > 3 ? '6' : '3', 1, 'controle de entrada e saída do estoque'));
+        n.push(sanit(w, 20, 1));
+        return n;
+      },
       why: [
         'Containers alinhados a partir do fundo do terreno, com portas voltadas para uma faixa de manobra de 8 m.',
         'Layout linear facilita carga, descarga e o controle do estoque.',
@@ -76,12 +127,15 @@
     },
     refeitorio: {
       label: 'Refeitório', icon: 'i-utensils', strategy: 'rows', k: 3, gapAlong: 1.5, corridor: 3.0, start: 'front', setback: 1.0, stack: false,
-      autoSizes: ['6', '12', '3'], layoutName: 'em salões acoplados', freeLabel: 'Área externa',
-      mix: [
-        { name: 'Salão', color: C.orange, share: .7 },
-        { name: 'Cozinha', color: C.amber, share: .15 },
-        { name: 'WC', color: C.indigo, share: .15 }
-      ], mixMode: 'block',
+      layoutName: 'em salões acoplados', freeLabel: 'Área externa', mixMode: 'block',
+      hint: 'Trabalhadores atendidos pelo refeitório (os turnos são calculados automaticamente).',
+      program(w) {
+        const tr = turnsFor(w), seats = ceil(w / tr);
+        const n = [areaNeed('Salão', C.orange, seats * 1.2, `${plural(seats, 'lugar', 'lugares')} por turno${tr > 1 ? ` (${tr} turnos para ${w} pessoas)` : ''} × 1,2 m²`, ['12', '6'])];
+        n.push(fixedNeed('Cozinha', C.amber, seats <= 60 ? '6' : '12', seats > 150 ? 2 : 1, 'preparo e distribuição das refeições'));
+        n.push(sanit(seats, 40, 2, 'WC'));
+        return n;
+      },
       why: [
         'Módulos acoplados em blocos de três, formando salões amplos e contínuos.',
         'Cozinha anexa ao salão, com instalações hidráulicas agrupadas.',
@@ -90,11 +144,11 @@
     },
     vestiario: {
       label: 'Vestiário / Banheiro', icon: 'i-shower', strategy: 'rows', k: 2, gapAlong: 1.2, corridor: 2.0, start: 'front', setback: 1.0, stack: false,
-      autoSizes: ['6', '3'], layoutName: 'em pares acoplados', freeLabel: 'Área livre',
-      mix: [
-        { name: 'Vestiário', color: C.orange, share: .5 },
-        { name: 'Banheiro', color: C.indigo, share: .5 }
-      ], mixMode: 'spread',
+      layoutName: 'em pares acoplados', freeLabel: 'Área livre', mixMode: 'spread',
+      hint: 'Trabalhadores que usarão vestiários e banheiros no maior turno.',
+      program(w) {
+        return [shower(w, 'Vestiário'), sanit(w, 20, w > 10 ? 2 : 1, 'Banheiro')];
+      },
       why: [
         'Módulos sanitários acoplados em pares, concentrando as redes de água e esgoto.',
         'Instalações hidrossanitárias chegam prontas de fábrica: basta conectar.',
@@ -103,11 +157,15 @@
     },
     comercial: {
       label: 'Comercial / Quiosque', icon: 'i-store', strategy: 'perimeter', gap: 2.0, setback: 1.0, stack: false,
-      autoSizes: ['6', '3'], layoutName: 'em U com praça central', freeLabel: 'Praça central',
-      mix: [
-        { name: 'Loja / quiosque', color: C.orange, share: .85 },
-        { name: 'WC', color: C.indigo, share: .15 }
-      ], mixMode: 'block',
+      layoutName: 'em U com praça central', freeLabel: 'Praça central', mixMode: 'block',
+      hint: 'Funcionários das lojas e quiosques.',
+      program(w) {
+        const lojas = Math.max(1, ceil(w / 3));
+        const n = [fixedNeed('Loja / quiosque', C.orange, '6', lojas, '1 loja de 6 m a cada 3 funcionários')];
+        if (w >= 9) n.push(fixedNeed('Depósito de apoio', C.brown, '6', 1, 'estoque das lojas'));
+        n.push(sanit(w, 10, 2, 'WC'));
+        return n;
+      },
       why: [
         'Módulos nas bordas do terreno com frentes voltadas para uma praça central de convivência.',
         'Passagens de 2 m entre os módulos para circulação do público.',
@@ -116,12 +174,16 @@
     },
     eventos: {
       label: 'Eventos / Estandes', icon: 'i-flag', strategy: 'perimeter', gap: 2.5, setback: 1.0, stack: false,
-      autoSizes: ['3', '6'], layoutName: 'perimetral com área central', freeLabel: 'Área do evento',
-      mix: [
-        { name: 'Apoio / bilheteria', color: C.slate, share: .12 },
-        { name: 'Estande', color: C.orange, share: .73 },
-        { name: 'WC', color: C.indigo, share: .15 }
-      ], mixMode: 'block',
+      layoutName: 'perimetral com área central', freeLabel: 'Área do evento', mixMode: 'block',
+      hint: 'Equipe de trabalho do evento (expositores, apoio e organização).',
+      program(w) {
+        const st = Math.max(2, ceil(w / 2));
+        return [
+          fixedNeed('Apoio / bilheteria', C.slate, '6', 1, 'credenciamento, bilheteria e apoio à organização'),
+          fixedNeed('Estande', C.orange, '3', st, '1 estande a cada 2 integrantes da equipe'),
+          sanit(w, 10, 2, 'WC')
+        ];
+      },
       why: [
         'Estandes distribuídos no perímetro, liberando a área central para público e palco.',
         'Passagens de 2,5 m entre módulos para fluxo de pessoas e rotas de fuga.',
@@ -130,12 +192,15 @@
     },
     sala: {
       label: 'Sala de aula', icon: 'i-book', strategy: 'rows', k: 1, gapAlong: 2.0, corridor: 4.0, start: 'back', setback: 1.5, stack: true,
-      autoSizes: ['12', '6'], layoutName: 'em fileiras com pátio', freeLabel: 'Pátio',
-      mix: [
-        { name: 'Sala de aula', color: C.orange, share: .75 },
-        { name: 'Coordenação', color: C.slate, share: .1 },
-        { name: 'WC', color: C.indigo, share: .15 }
-      ], mixMode: 'spread',
+      layoutName: 'em fileiras com pátio', freeLabel: 'Pátio', mixMode: 'spread',
+      hint: 'Inclua alunos e professores presentes ao mesmo tempo.',
+      program(w) {
+        return [
+          unitNeed('Sala de aula', C.orange, w, { '12': 20, '6': 10 }, `${plural(w, 'pessoa')}, até 20 por sala de 12 m (≈ 1,4 m² por aluno)`),
+          fixedNeed('Coordenação', C.slate, w >= 60 ? '12' : '6', 1, 'coordenação e sala dos professores'),
+          sanit(w, 25, 2, 'WC')
+        ];
+      },
       why: [
         'Salas em fileiras afastadas 4 m entre si, formando pátios sombreados e bem ventilados.',
         'Implantação a partir dos fundos, afastando as salas do ruído da rua.',
@@ -144,12 +209,17 @@
     },
     saude: {
       label: 'Saúde', icon: 'i-cross', strategy: 'rows', k: 2, gapAlong: 1.5, corridor: 3.0, start: 'front', setback: 1.0, stack: false,
-      autoSizes: ['6', '12', '3'], layoutName: 'em blocos acoplados', freeLabel: 'Área de espera externa',
-      mix: [
-        { name: 'Consultório', color: C.orange, share: .6 },
-        { name: 'Recepção', color: C.slate, share: .2 },
-        { name: 'WC', color: C.indigo, share: .2 }
-      ], mixMode: 'spread',
+      layoutName: 'em blocos acoplados', freeLabel: 'Área de espera externa', mixMode: 'spread',
+      hint: 'Profissionais de saúde e equipe de apoio.',
+      program(w) {
+        const n = [
+          fixedNeed('Consultório', C.orange, '6', Math.max(1, ceil(w / 2)), '1 consultório a cada 2 profissionais'),
+          fixedNeed('Recepção / espera', C.slate, w > 6 ? '12' : '6', 1, 'recepção e espera de pacientes')
+        ];
+        if (w >= 6) n.push(fixedNeed('DML / expurgo', C.teal, '3', 1, 'material de limpeza e expurgo'));
+        n.push(sanit(w, 10, 2, 'WC'));
+        return n;
+      },
       why: [
         'Consultórios acoplados em pares, otimizando instalações e fluxos internos.',
         'Conjunto próximo ao acesso, facilitando a chegada de pacientes.',
@@ -158,8 +228,11 @@
     },
     outro: {
       label: 'Outro', icon: 'i-dots', strategy: 'rows', k: 1, gapAlong: 1.5, corridor: 2.5, start: 'front', setback: 1.0, stack: true,
-      autoSizes: ['6', '3'], layoutName: 'em fileiras', freeLabel: 'Área livre',
-      mix: [{ name: 'Módulo', color: C.orange, share: 1 }], mixMode: 'block',
+      layoutName: 'em fileiras', freeLabel: 'Área livre', mixMode: 'block',
+      hint: 'Pessoas que usarão a estrutura ao mesmo tempo.',
+      program(w) {
+        return [areaNeed('Módulo de uso geral', C.orange, w * 5, `${plural(w, 'pessoa')} × 5 m²`, ['6', '12', '3']), sanit(w, 20, 1)];
+      },
       why: [
         'Módulos organizados em fileiras regulares, otimizando o aproveitamento do terreno.',
         'Corredores de 2,5 m garantem circulação e acesso para manutenção.',
@@ -167,6 +240,77 @@
       ]
     }
   };
+
+  // tamanho permitido mais próximo (para baixo) quando o desejado não cabe no terreno
+  function downSize(sk, fit) {
+    const i = SIZE_ORDER.indexOf(sk);
+    for (let j = i; j < SIZE_ORDER.length; j++) if (fit.has(SIZE_ORDER[j])) return SIZE_ORDER[j];
+    for (let j = i - 1; j >= 0; j--) if (fit.has(SIZE_ORDER[j])) return SIZE_ORDER[j];
+    return null;
+  }
+
+  // converte uma necessidade em módulos (lista de chaves de tamanho)
+  function needToSizes(nd, fit) {
+    const out = [];
+    if (nd.kind === 'fixed') {
+      const s = downSize(nd.size, fit);
+      if (!s) return out;
+      const mult = Math.max(1, Math.round(SIZES[nd.size].L / SIZES[s].L));
+      for (let i = 0; i < nd.n * mult; i++) out.push(s);
+      return out;
+    }
+    if (nd.kind === 'area') {
+      let opts = nd.sizes.filter(s => fit.has(s));
+      if (!opts.length) { const s = downSize(nd.sizes[0], fit); if (s) opts = [s]; else return out; }
+      opts.sort((a, b) => SIZES[b].A - SIZES[a].A);
+      let rem = nd.m2;
+      for (const s of opts) while (rem >= SIZES[s].A * 0.85) { out.push(s); rem -= SIZES[s].A; }
+      if (rem > 0.5 || !out.length) {
+        const asc = opts.slice().reverse();
+        out.push(asc.find(s => SIZES[s].A >= rem) || opts[0]);
+      }
+      return out;
+    }
+    // unidades (camas, chuveiros, conjuntos sanitários…)
+    let opts = Object.keys(nd.per).filter(s => fit.has(s));
+    if (!opts.length) {
+      const s = downSize(Object.keys(nd.per).sort((a, b) => SIZES[b].L - SIZES[a].L)[0], fit);
+      if (!s) return out;
+      const ref = Object.keys(nd.per)[0], cap = Math.max(1, Math.floor(nd.per[ref] * SIZES[s].L / SIZES[ref].L));
+      for (let i = 0; i < ceil(nd.n / cap); i++) out.push(s);
+      return out;
+    }
+    opts.sort((a, b) => nd.per[b] - nd.per[a]);
+    let rem = nd.n;
+    const big = opts[0];
+    while (rem >= nd.per[big] * 0.75) { out.push(big); rem -= nd.per[big]; }
+    if (rem > 0) {
+      const asc = opts.slice().reverse();
+      out.push(asc.find(s => nd.per[s] >= rem) || big);
+    }
+    return out;
+  }
+
+  /**
+   * Programa de necessidades: lista de necessidades com os módulos de cada uma.
+   * fit = tamanhos de módulo que cabem no terreno.
+   */
+  function program(purpose, workers, ctx) {
+    const P = PURPOSES[purpose] || PURPOSES.outro;
+    const w = Math.max(1, Math.round(workers || 1));
+    const fit = (ctx && ctx.fit) || new Set(SIZE_ORDER);
+    const needs = P.program(w, Object.assign({ availM2: 0 }, ctx || {}));
+    needs.forEach(nd => {
+      nd.sizes = needToSizes(nd, fit);
+      nd.count = nd.sizes.length;
+      nd.bySize = {};
+      nd.sizes.forEach(s => { nd.bySize[s] = (nd.bySize[s] || 0) + 1; });
+      nd.footM2 = nd.sizes.reduce((a, s) => a + SIZES[s].L * MOD_W, 0);
+    });
+    return needs.filter(nd => nd.count > 0);
+  }
+
+  const sizesText = bySize => SIZE_ORDER.filter(s => bySize[s]).map(s => `${bySize[s]} × ${SIZES[s].label}`).join(' + ');
 
   // Frente do terreno -> transformação para um quadro onde a frente fica "embaixo"
   const FRONT = {
@@ -496,6 +640,50 @@
     return widthM / Math.max(1, u.x1 - u.x0 + 2); // +1 célula ≈ meia espessura das divisas de cada lado
   }
 
+  // metros por célula a partir da área total informada (calibração alternativa à largura)
+  function mpcFromArea(an, pool, areaM2) {
+    const cells = pool.reduce((a, c) => a + areaOf(an, c.cells), 0);
+    return Math.sqrt(areaM2 / Math.max(1, cells));
+  }
+
+  /* ------------------------------------------------------------------ planta desenhada -> grade */
+
+  /**
+   * Converte a geometria desenhada (metros) numa grade equivalente à da análise de imagem.
+   * o = { ox, oy, wM, hM } (quadro em metros) e ppm (px da imagem por metro).
+   * Edificações viram obstáculos ("tinta"); cada parte separada do terreno é um terreno.
+   */
+  function fromVector(geo, o) {
+    const cm = Math.max(0.2, Math.max(o.wM, o.hM) / 240);
+    const gw = Math.ceil(o.wM / cm), gh = Math.ceil(o.hM / cm), N = gw * gh;
+    const T = root.Geo.rasterize(geo.terrain, gw, gh, o.ox, o.oy, cm);
+    const B = root.Geo.rasterize(geo.building, gw, gh, o.ox, o.oy, cm);
+    const lab = new Uint8Array(N), q = new Int32Array(N);
+    let comps = [], tCells = 0, aCells = 0;
+    for (let s = 0; s < N; s++) {
+      if (!T[s] || lab[s]) continue;
+      let qh = 0, qt = 0;
+      lab[s] = 1; q[qt++] = s;
+      const cells = [];
+      while (qh < qt) {
+        const i = q[qh++]; cells.push(i);
+        const x = i % gw, y = (i / gw) | 0;
+        const nb = [x > 0 ? i - 1 : -1, x < gw - 1 ? i + 1 : -1, y > 0 ? i - gw : -1, y < gh - 1 ? i + gw : -1];
+        for (const n of nb) if (n >= 0 && T[n] && !lab[n]) { lab[n] = 1; q[qt++] = n; }
+      }
+      const free = cells.reduce((a, i) => a + (B[i] ? 0 : 1), 0);
+      if (cells.length < 6 || free < 4) continue;
+      tCells += cells.length; aCells += free;
+      comps.push({ cells, area: cells.length, bbox: bboxOf(cells, gw) });
+    }
+    comps = comps.sort((a, b) => b.area - a.area).slice(0, 6);
+    const k = cm * o.ppm;
+    return {
+      gw, gh, CELL: k, sc: 1, k, ink: B, comps, fallback: false,
+      vector: { cm, terrainM2: geo.terrainM2, availM2: geo.availM2, builtM2: geo.builtM2, tCells, aCells }
+    };
+  }
+
   /* ------------------------------------------------------------------ 2. seleção dos terrenos */
 
   function splitComp(c, gw) {
@@ -568,59 +756,83 @@
     return true;
   }
 
-  // containers encostados nas divisas, em cadeia a partir do acesso
-  function perimeterPlace(U, dt, w, h, Lc, Wc, g, cap, acc) {
+  // algum módulo deste tamanho cabe no terreno?
+  function fitsIn(pl, sk, mpc) {
+    const w = pl.A.w, h = pl.A.h;
+    if (!pl.ii) pl.ii = integral(pl.usable, w, h);
+    const L = SIZES[sk].L / mpc, Wd = MOD_W / mpc;
+    for (const [rw, rh] of [[L, Wd], [Wd, L]]) {
+      const cw = Math.ceil(rw), ch = Math.ceil(rh);
+      for (let y = 0; y + ch <= h; y++) for (let x = 0; x + cw <= w; x++)
+        if (sumRect(pl.ii, w, x, y, cw, ch) === cw * ch) return true;
+    }
+    return false;
+  }
+
+  // containers encostados nas divisas, em cadeia a partir do acesso (tamanhos variados)
+  function perimeterPlace(U, dt, w, h, seq, Wc, g, acc) {
     const ii = integral(U, w, h);
     const q = Math.max(1, Wc * 0.3);
     const step = Math.max(1, Math.floor(Math.sqrt((w * h) / 22000)));
-    const cands = [];
-    for (const [rw, rh] of [[Lc, Wc], [Wc, Lc]]) {
-      const cw = Math.ceil(rw), ch = Math.ceil(rh);
-      for (let y = 0; y + ch <= h; y += step) for (let x = 0; x + cw <= w; x += step) {
-        if (sumRect(ii, w, x, y, cw, ch) !== cw * ch) continue;
-        const cx = x + rw / 2, cy = y + rh / 2;
-        cands.push({ x, y, w: rw, h: rh, cx, cy, base: Math.round(dt[(cy | 0) * w + (cx | 0)] / q) });
+    const cand = {};
+    for (const m of seq) {
+      if (cand[m.key]) continue;
+      const list = [];
+      for (const [rw, rh] of [[m.Lc, Wc], [Wc, m.Lc]]) {
+        const cw = Math.ceil(rw), ch = Math.ceil(rh);
+        for (let y = 0; y + ch <= h; y += step) for (let x = 0; x + cw <= w; x += step) {
+          if (sumRect(ii, w, x, y, cw, ch) !== cw * ch) continue;
+          const cx = x + rw / 2, cy = y + rh / 2;
+          list.push({ x, y, w: rw, h: rh, cx, cy, base: Math.round(dt[(cy | 0) * w + (cx | 0)] / q) });
+        }
       }
+      cand[m.key] = { list, used: new Uint8Array(list.length) };
     }
-    const used = new Uint8Array(cands.length), placed = [];
+    const placed = [], rest = [];
     let ref = acc;
-    while (placed.length < cap) {
+    for (const m of seq) {
+      const C = cand[m.key];
       let bi = -1, bs = Infinity;
-      for (let i = 0; i < cands.length; i++) {
-        if (used[i]) continue;
-        const c = cands[i];
+      for (let i = 0; i < C.list.length; i++) {
+        if (C.used[i]) continue;
+        const c = C.list[i];
         const sc = c.base * 1e6 + Math.hypot(c.cx - ref.x, c.cy - ref.y);
         if (sc >= bs) continue;
-        if (!gapOK(c, placed, g)) { used[i] = 1; continue; }
+        if (!gapOK(c, placed, g)) { C.used[i] = 1; continue; }
         bs = sc; bi = i;
       }
-      if (bi < 0) break;
-      used[bi] = 1;
-      const c = cands[bi];
-      placed.push({ x: c.x, y: c.y, w: c.w, h: c.h });
+      if (bi < 0) { rest.push(m); continue; }
+      C.used[bi] = 1;
+      const c = C.list[bi];
+      placed.push({ x: c.x, y: c.y, w: c.w, h: c.h, mod: m });
       ref = { x: c.cx, y: c.cy };
     }
-    return placed;
+    return { placed, rest };
   }
 
-  // fileiras (bandas) de containers, com acoplamento k e corredores
-  function rowsPlace(U, w, h, Lc, Wc, k, gA, cor, cap) {
+  // fileiras (bandas) de containers, com acoplamento k e corredores (tamanhos variados)
+  function rowsPlace(U, w, h, seq, Wc, k, gA, cor) {
     const ii = integral(U, w, h);
     const valid = (x, y, rw, rh) => rectFree(ii, w, h, x, y, rw, rh);
-    const out = [];
+    const out = [], q = seq.slice();
     let y = 0;
-    while (y + Wc <= h + 1e-6 && out.length < cap) {
+    while (y + Wc <= h + 1e-6 && q.length) {
       const band = [];
       let x = 0;
-      while (x + Lc <= w + 1e-6 && out.length + band.length < cap) {
-        if (valid(x, y, Lc, Wc)) {
-          band.push({ x, y, w: Lc, h: Wc });
-          for (let j = 1; j < k && out.length + band.length < cap; j++) {
-            const yy = y + j * Wc;
-            if (valid(x, yy, Lc, Wc)) band.push({ x, y: yy, w: Lc, h: Wc }); else break;
-          }
-          x += Lc + gA;
-        } else x += 1;
+      while (x < w && q.length) {
+        let pick = -1;
+        for (let j = 0; j < Math.min(q.length, 8); j++) if (valid(x, y, q[j].Lc, Wc)) { pick = j; break; }
+        if (pick < 0) { x += 1; continue; }
+        const m = q.splice(pick, 1)[0];
+        band.push({ x, y, w: m.Lc, h: Wc, mod: m });
+        for (let j = 1; j < k; j++) {
+          const yy = y + j * Wc;
+          let ix = -1;
+          for (let t = 0; t < Math.min(q.length, 6); t++) if (q[t].key === m.key && q[t].use === m.use) { ix = t; break; }
+          if (ix < 0 || !valid(x, yy, m.Lc, Wc)) break;
+          band.push({ x, y: yy, w: m.Lc, h: Wc, mod: q.splice(ix, 1)[0] });
+        }
+        x += m.Lc + gA;
       }
       if (band.length) {
         // centraliza a fileira no espaço livre à direita
@@ -632,28 +844,30 @@
         y += k * Wc + cor;
       } else y += 1;
     }
-    return out;
+    return { placed: out, rest: q };
   }
 
-  function placeInLot(pl, P, sk, mpc, cap) {
-    if (cap <= 0) return [];
-    const L = SIZES[sk].L / mpc, Wd = MOD_W / mpc;
-    let rectsA;
+  function placeSeq(pl, P, seq, mpc) {
+    if (!seq.length) return { placed: [], rest: [] };
+    const Wd = MOD_W / mpc;
+    seq.forEach(m => { m.Lc = SIZES[m.key].L / mpc; });
+    let res;
     if (P.strategy === 'perimeter') {
-      rectsA = perimeterPlace(pl.usable, pl.dt, pl.A.w, pl.A.h, L, Wd, P.gap / mpc, cap, pl.accessA);
+      res = perimeterPlace(pl.usable, pl.dt, pl.A.w, pl.A.h, seq, Wd, P.gap / mpc, pl.accessA);
     } else {
       let best = null;
       for (const vert of [false, true]) {
         const fr = { flipY: P.start === 'front', transpose: vert };
         const M = applyFrame(pl.usable, pl.A.w, pl.A.h, fr);
-        const r = rowsPlace(M.m, M.w, M.h, L, Wd, P.k, P.gapAlong / mpc, P.corridor / mpc, cap)
-          .map(q => invRect(q, fr, pl.A.w, pl.A.h));
+        const r = rowsPlace(M.m, M.w, M.h, seq, Wd, P.k, P.gapAlong / mpc, P.corridor / mpc);
+        r.placed = r.placed.map(q => Object.assign(invRect(q, fr, pl.A.w, pl.A.h), { mod: q.mod }));
         const pref = vert ? pl.A.h > pl.A.w : pl.A.w >= pl.A.h;
-        if (!best || r.length > best.r.length || (r.length === best.r.length && pref && !best.pref)) best = { r, pref };
+        if (!best || r.placed.length > best.placed.length || (r.placed.length === best.placed.length && pref && !best.pref)) best = Object.assign(r, { pref });
       }
-      rectsA = best.r;
+      res = best;
     }
-    return rectsA.map(q => invRect(q, pl.F, pl.W, pl.H));
+    res.placed = res.placed.map(q => Object.assign(invRect(q, pl.F, pl.W, pl.H), { mod: q.mod }));
+    return res;
   }
 
   // maior "clareira" restante no terreno (para rotular a área livre)
@@ -672,31 +886,20 @@
     return { x: (bi % W) + 0.5, y: ((bi / W) | 0) + 0.5, r: bv };
   }
 
-  function assignUses(m, P) {
-    const mix = P.mix;
-    const counts = largestRemainder(m, mix.map(x => x.share));
-    if (m > 0 && counts[0] === 0) { const j = counts.findIndex(c => c > 0); counts[j]--; counts[0]++; }
-    const seq = [];
-    if (P.mixMode === 'spread') {
-      const arr = new Array(m).fill(-1);
-      for (let j = 1; j < mix.length; j++) {
-        for (let t = 0; t < counts[j]; t++) {
-          let pos = Math.min(m - 1, Math.floor((t + 0.5) * m / counts[j]));
-          let off = 0;
-          while (off < m) {
-            const a = pos + off, b = pos - off;
-            if (a < m && arr[a] === -1) { pos = a; break; }
-            if (b >= 0 && arr[b] === -1) { pos = b; break; }
-            off++;
-          }
-          arr[pos] = j;
-        }
-      }
-      for (let i = 0; i < m; i++) seq.push(arr[i] === -1 ? 0 : arr[i]);
-    } else {
-      mix.forEach((_, j) => { for (let t = 0; t < counts[j]; t++) seq.push(j); });
+  // ordem de implantação: em blocos (por uso) ou intercalando os apoios entre os módulos principais
+  function orderSeq(mods, mixMode) {
+    if (mixMode !== 'spread' || mods.length < 3) return mods;
+    const count = {};
+    mods.forEach(m => { count[m.use] = (count[m.use] || 0) + 1; });
+    const mainUse = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
+    const main = mods.filter(m => m.use === mainUse), others = mods.filter(m => m.use !== mainUse);
+    const res = [];
+    let oi = 0;
+    for (let i = 0; i < main.length; i++) {
+      res.push(main[i]);
+      while (oi < others.length && (oi + 1) * main.length / (others.length + 1) <= i + 1) res.push(others[oi++]);
     }
-    return seq;
+    return res.concat(others.slice(oi));
   }
 
   function plan(an, o) {
@@ -704,39 +907,62 @@
     const manual = !!(o.manual && o.manual.length);
     const pool = manual ? manualComps(an, o.manual) : an.comps;
     if (!pool.length) throw new Error('Nenhuma área disponível');
-    // a escala vem sempre da área desenhada detectada (a cota informada), mesmo com áreas manuais
-    const mpc = metersPerCell(an.comps, o.widthM);
-    const lots = selectLots(pool, Math.max(1, o.lots), an);
+    const V = an.vector;
+    // escala: desenho (exata), área total informada ou largura informada (cota)
+    const mpc = V ? V.cm : (o.areaM2 ? mpcFromArea(an, pool, o.areaM2) : metersPerCell(an.comps, o.widthM));
+    const lots = selectLots(pool, Math.min(6, pool.length), an);
     const prep = lots.map(l => prepareLot(l, an, mpc, P, o.front));
+    prep.forEach(pl => {
+      if (V) {
+        pl.terrainM2 = V.terrainM2 * pl.lot.cells.length / Math.max(1, V.tCells);
+        pl.availM2 = V.availM2 * pl.areaCells / Math.max(1, V.aCells);
+      } else {
+        pl.terrainM2 = pl.availM2 = areaOf(an, pl.lot.cells) * mpc * mpc;
+      }
+    });
+    const availM2 = prep.reduce((a, p) => a + p.availM2, 0);
+    const terrainM2 = prep.reduce((a, p) => a + p.terrainM2, 0);
+    const workers = Math.max(1, Math.round(o.workers || 1));
 
-    // escolha do tamanho do módulo
-    const keys = o.size === 'auto' ? P.autoSizes : [o.size];
-    let chosen = null, alt = null;
-    for (const sk of keys) {
-      const caps = prep.map(pl => placeInLot(pl, P, sk, mpc, 9999).length);
-      const total = caps.reduce((a, b) => a + b, 0);
-      const cand = { sk, caps, total };
-      if (total >= o.count) { chosen = cand; break; }
-      if (!alt || total > alt.total) alt = cand;
-    }
-    chosen = chosen || alt;
+    // tamanhos de módulo que cabem em algum terreno e programa de necessidades
+    const fit = new Set(SIZE_ORDER.filter(sk => prep.some(pl => fitsIn(pl, sk, mpc))));
+    const needs = fit.size ? program(o.purpose, workers, { availM2, fit }) : [];
 
-    // divisão proporcional entre terrenos, respeitando a capacidade de cada um
-    const alloc = largestRemainder(o.count, prep.map(p => p.areaCells)).map((a, i) => Math.min(a, chosen.caps[i]));
-    let left = o.count - alloc.reduce((a, b) => a + b, 0);
-    while (left > 0) {
-      let bi = -1, bv = 0;
-      chosen.caps.forEach((c, i) => { const room = c - alloc[i]; if (room > bv) { bv = room; bi = i; } });
-      if (bi < 0) break;
-      alloc[bi]++; left--;
-    }
+    // cada necessidade é dividida entre os terrenos proporcionalmente à área disponível
+    const shares = prep.map(() => []);
+    needs.forEach((nd, ni) => {
+      const mods = nd.sizes.map(key => ({ key, use: nd.use, color: nd.color, need: ni }));
+      const al = largestRemainder(mods.length, prep.map(p => p.availM2));
+      let c = 0;
+      al.forEach((n, li) => { shares[li].push(...mods.slice(c, c + n)); c += n; });
+    });
 
     const k = an.k, ppm = k / mpc;
     const items = [], outLots = [];
+    let carry = [];
+    const placedByLot = prep.map(() => []);
     prep.forEach((pl, li) => {
-      const rects = placeInLot(pl, P, chosen.sk, mpc, alloc[li]);
+      const seq = orderSeq(shares[li], P.mixMode).concat(carry);
+      const r = placeSeq(pl, P, seq, mpc);
+      placedByLot[li] = r.placed;
+      carry = r.rest;
+    });
+    // o que sobrou: tenta os outros terrenos, que podem ter espaço livre
+    if (carry.length && prep.length > 1) {
+      prep.forEach((pl, li) => {
+        if (!carry.length) return;
+        const extra = placeSeq(pl, P, placedByLot[li].map(p => p.mod).concat(carry), mpc);
+        if (extra.placed.length > placedByLot[li].length) { placedByLot[li] = extra.placed; carry = extra.rest; }
+      });
+    }
+
+    prep.forEach((pl, li) => {
+      const rects = placedByLot[li];
       const bb = bboxPx(an, pl.lot.bbox);
-      rects.forEach(r => items.push({ x: (r.x + pl.x0) * k, y: (r.y + pl.y0) * k, w: r.w * k, h: r.h * k, lot: li }));
+      rects.forEach(r => items.push({
+        x: (r.x + pl.x0) * k, y: (r.y + pl.y0) * k, w: r.w * k, h: r.h * k, lot: li,
+        use: r.mod.use, color: r.mod.color, key: r.mod.key
+      }));
       const acc = invPoint(pl.accessA, pl.F, pl.W, pl.H);
       const fs = freeSpot(pl, rects, mpc);
       let cut = null;
@@ -746,12 +972,14 @@
           ? { x1: c.at * k, y1: bb.y, x2: c.at * k, y2: bb.y + bb.h }
           : { x1: bb.x, y1: c.at * k, x2: bb.x + bb.w, y2: c.at * k };
       }
+      const rp = V ? null : regionPaths(an, pl.lot);
       outLots.push({
-        path: regionPaths(an, pl.lot).fill,
-        outline: regionPaths(an, pl.lot).outline,
+        path: rp ? rp.fill : null,
+        outline: rp ? rp.outline : null,
         bbox: bb,
         center: { x: bb.x + bb.w / 2, y: bb.y + bb.h / 2 },
-        areaM2: areaOf(an, pl.lot.cells) * mpc * mpc,
+        areaM2: pl.availM2,
+        terrainM2: pl.terrainM2,
         access: { x: (acc.x + pl.x0) * k, y: (acc.y + pl.y0) * k, dir: o.front || 'bottom' },
         free: fs ? { x: (fs.x + pl.x0) * k, y: (fs.y + pl.y0) * k } : null,
         cut,
@@ -759,31 +987,36 @@
       });
     });
 
-    // empilhamento quando a área não comporta todos os módulos
-    let stackedCount = 0, unplaced = o.count - items.length;
-    if (unplaced > 0 && P.stack && items.length) {
-      stackedCount = Math.min(unplaced, items.length);
-      for (let i = 0; i < stackedCount; i++) items[i].stacked = true;
-      unplaced -= stackedCount;
+    // empilhamento (2º nível) quando a área não comporta todos os módulos
+    let stackedCount = 0;
+    const unplacedMods = [];
+    for (const m of carry) {
+      let host = null;
+      if (P.stack) {
+        host = items.find(it => !it.stacked && it.key === m.key && it.use === m.use) || items.find(it => !it.stacked && it.key === m.key);
+      }
+      if (host) { host.stacked = true; host.upper = { use: m.use, color: m.color, key: m.key }; stackedCount++; }
+      else unplacedMods.push(m);
     }
 
-    // usos (composição) por módulo
-    const seq = assignUses(items.length, P);
+    // legenda por uso
     const legendMap = new Map();
-    items.forEach((it, i) => {
-      const u = P.mix[seq[i]] || P.mix[0];
-      it.use = u.name; it.color = u.color;
-      const units = it.stacked ? 2 : 1;
-      const e = legendMap.get(u.name) || { name: u.name, color: u.color, count: 0, lots: new Set() };
-      e.count += units; e.lots.add(it.lot);
-      legendMap.set(u.name, e);
+    const addLeg = (use, color, key, lot) => {
+      const e = legendMap.get(use) || { name: use, color, count: 0, lots: new Set(), bySize: {} };
+      e.count++; e.lots.add(lot); e.bySize[key] = (e.bySize[key] || 0) + 1;
+      legendMap.set(use, e);
+    };
+    items.forEach(it => {
+      addLeg(it.use, it.color, it.key, it.lot);
+      if (it.upper) addLeg(it.upper.use, it.upper.color, it.upper.key, it.lot);
     });
-    const legend = P.mix.map(m => legendMap.get(m.name)).filter(Boolean);
+    const legend = needs.map(nd => legendMap.get(nd.use)).filter(Boolean)
+      .filter((e, i, a) => a.indexOf(e) === i);
 
-    const S = SIZES[chosen.sk];
-    const areaM2 = outLots.reduce((a, l) => a + l.areaM2, 0);
-    const occupiedM2 = items.length * S.L * MOD_W;
+    const occupiedM2 = items.reduce((a, it) => a + SIZES[it.key].L * MOD_W, 0);
     const units = items.length + stackedCount;
+    const requested = needs.reduce((a, nd) => a + nd.count, 0);
+    const footM2 = needs.reduce((a, nd) => a + nd.footM2, 0);
 
     // validador para ajustes manuais (arrastar / girar)
     const allowG = new Uint8Array(an.gw * an.gh);
@@ -800,16 +1033,23 @@
       return true;
     };
 
+    const sizesUsed = SIZE_ORDER.filter(s => items.some(it => it.key === s || (it.upper && it.upper.key === s)));
     return {
-      lots: outLots, items, legend,
-      sizeKey: chosen.sk, sizeLabel: S.label, sizeFeet: S.feet,
+      lots: outLots, items, legend, needs, workers,
+      sizesUsed, sizeLabel: sizesUsed.map(s => SIZES[s].label).join(' / ') || '—',
+      fit: SIZE_ORDER.filter(s => fit.has(s)), noTwelve: !fit.has('12') && fit.size > 0, noFit: !fit.size,
       purposeKey: o.purpose, purposeLabel: P.label, layoutName: P.layoutName, freeLabel: P.freeLabel,
-      requested: o.count, units, stackedCount, unplaced,
-      areaM2, occupiedM2, freeM2: Math.max(0, areaM2 - occupiedM2), occupancy: areaM2 ? occupiedM2 / areaM2 : 0,
-      pxPerM: ppm, mpc, detected: pool.length, manual, fallback: an.fallback && !manual,
-      autoSize: o.size === 'auto', setback: P.setback, corridor: P.corridor, check
+      requested, units, stackedCount, unplaced: unplacedMods.length,
+      unplacedUses: unplacedMods.map(m => m.use),
+      areaM2: availM2, terrainM2, builtM2: V ? V.builtM2 : null, footM2,
+      occupiedM2, freeM2: Math.max(0, availM2 - occupiedM2), occupancy: availM2 ? occupiedM2 / availM2 : 0,
+      pxPerM: ppm, mpc, detected: pool.length, manual, fallback: an.fallback && !manual, vector: !!V,
+      setback: P.setback, corridor: P.corridor, check
     };
   }
 
-  root.Planner = { analyze, plan, manualComps, compPath, compOutline, regionPaths, areaOf, bboxPx, unionBox, metersPerCell, PURPOSES, SIZES, MOD_W };
+  root.Planner = {
+    analyze, plan, program, fromVector, manualComps, compPath, compOutline, regionPaths, areaOf, bboxPx, unionBox,
+    metersPerCell, mpcFromArea, sizesText, PURPOSES, SIZES, SIZE_ORDER, MOD_W
+  };
 })(window);
