@@ -12,41 +12,276 @@
 (function (root) {
   'use strict';
 
-  const MOD_W = 2.44; // largura padrão dos módulos (m)
-  // L = comprimento externo; A = área interna útil aproximada
-  const SIZES = {
-    '3':  { L: 2.99,  A: 6.5,  label: '3 m',  feet: '10 pés' },
-    '6':  { L: 6.06,  A: 13.5, label: '6 m',  feet: '20 pés' },
-    '12': { L: 12.19, A: 28,   label: '12 m', feet: '40 pés' }
-  };
-  const SIZE_ORDER = ['12', '6', '3'];
+  const CAT = root.MehtaCatalog;
+  const MODELS = CAT.MODELS;
+  const M = code => MODELS[code];
 
   const C = {
     orange: '#FF7300', slate: '#516672', indigo: '#7D7AB8', amber: '#E9A23B', blue: '#4F8CC9',
     green: '#2E9C6A', brown: '#B8571B', graphite: '#4A4A4A', teal: '#2F9E9A', rose: '#C8577A'
   };
 
-  /* ------------------------------------------------------------------ dimensionamento */
+  /* ------------------------------------------------------------------ premissas de dimensionamento */
+
+  const RULES = {
+    officeM2: 6,        // escritório: 6 m² por pessoa
+    bedM2: 3.5,         // alojamento com camas: 3,5 m² por pessoa
+    bunkM2: 4.5,        // alojamento com beliches: 4,5 m² por beliche (2 pessoas)
+    wcPer: 20,          // vasos sanitários: 1 para cada 20 pessoas
+    showerPer: 10,      // chuveiros: 1 para cada 10 pessoas
+    urinalPer: 10,      // mictórios: 1 para cada 10 pessoas
+    sinkPer: 10,        // lavatórios: 1 para cada 10 pessoas
+    messM2: 1.0,        // refeitório: 1,0 m² por pessoa
+    gamesM2: 2.0        // área de jogos: 2,0 m² por pessoa
+  };
 
   const ceil = Math.ceil;
   const plural = (n, s, p) => n + ' ' + (n === 1 ? s : (p || s + 's'));
-  const turnsFor = w => (w <= 60 ? 1 : w <= 150 ? 2 : 3);
+  const nf = (v, d) => Number(v).toLocaleString('pt-BR', { minimumFractionDigits: d || 0, maximumFractionDigits: d == null ? 1 : d });
+  const m2 = v => nf(v) + ' m²';
 
-  // necessidade descrita por área (m²), por unidades (camas, chuveiros…) ou por módulos fixos
-  const areaNeed = (use, color, m2, crit, sizes) => ({ use, color, kind: 'area', m2, crit, sizes: sizes || ['12', '6', '3'] });
-  const unitNeed = (use, color, n, per, crit) => ({ use, color, kind: 'units', n, per, crit });
-  const fixedNeed = (use, color, size, n, crit) => ({ use, color, kind: 'fixed', size, n, crit });
-
-  const SAN = { '6': 4, '3': 1 }; // conjuntos de bacia + lavatório por módulo
-  const SHW = { '6': 4, '3': 2 }; // chuveiros por módulo
-
-  function sanit(w, per, min, use) {
-    const n = Math.max(min || 1, ceil(w / per));
-    return unitNeed(use || 'Sanitário', C.indigo, n, SAN, `${plural(n, 'conjunto')} de bacia e lavatório: 1 a cada ${per} pessoas${min > 1 ? `, mínimo de ${min} (masculino e feminino)` : ''}`);
+  // vestiário: área mínima por trabalhador = 1,5 − (nº de trabalhadores ÷ 1000) m², até 750 trabalhadores
+  function vestArea(w) {
+    const n = Math.min(w, 750);
+    const per = 1.5 - n / 1000;
+    const a = w * per;
+    const crit = `${plural(w, 'trabalhador', 'trabalhadores')} × (1,5 − ${n}/1000) = ${nf(per, 3)} m² por trabalhador${w > 750 ? ' (fórmula limitada a 750)' : ''} → ${m2(a)}`;
+    return { a, crit };
   }
-  function shower(w, use) {
-    const n = ceil(w / 10);
-    return unitNeed(use || 'Vestiário com chuveiros', C.blue, n, SHW, `${plural(n, 'chuveiro')} (1 a cada 10 trabalhadores) e armários individuais`);
+
+  /* ------------------------------------------------------------------ unidades de implantação */
+
+  // 1 módulo, um conjunto acoplado (módulos lado a lado formando uma sala) ou 1 mini galpão
+  function unit(codes) {
+    const m0 = M(codes[0]);
+    const Wb = codes.reduce((a, c) => a + M(c).W, 0);
+    const eave = m0.eave || 0;
+    return {
+      codes, L: m0.L, Wb, W: Wb + eave, eave, line: m0.line,
+      stackable: m0.line !== 'MGM', A: codes.reduce((a, c) => a + M(c).A, 0)
+    };
+  }
+  const unitKey = u => u.codes.join('+');
+  const fitsU = (ctx, codes) => { const u = unit(codes); return ctx.fits(u.L, u.W); };
+
+  // linha usada para cada tipo de necessidade (escolha do usuário ou automática)
+  function lineFor(cat, area, ctx) {
+    const L = ctx.line || 'auto';
+    if (cat === 'san') return L === 'MT' ? 'MT' : 'CE';
+    if (cat === 'fixed') return L === 'MT' ? 'MT' : 'CE';
+    if (cat === 'store') {
+      if (L === 'MGM' || (L === 'auto' && area >= 60)) return 'MGM';
+      if (L === 'CE') ctx.flags.storeMT = true;
+      return 'MT';
+    }
+    if (L !== 'auto') return L;
+    return cat === 'hall' && area >= 45 ? 'MGM' : 'CE';
+  }
+  const pick = (ctx, ce, mt) => (ctx.line === 'MT' ? mt : ce);
+
+  const ROOM = {
+    CE: { 6: { single: 'CE602', end: 'CE601', mid: 'CE600' }, 3: { single: 'CE302', end: 'CE301', mid: 'CE300' } },
+    MT: { 6: { single: 'MT602' }, 3: { single: 'MT302' } }
+  };
+  function coupledCodes(fam, g) {
+    if (g <= 1 || !fam.end) return [fam.single];
+    return g === 2 ? [fam.end, fam.end] : [fam.end].concat(Array(g - 2).fill(fam.mid), [fam.end]);
+  }
+  function groupSizes(n, max) {
+    const out = [];
+    while (n > 0) {
+      if (max >= 3 && n === 4) { out.push(2, 2); break; }
+      const g = Math.min(max, n);
+      out.push(g); n -= g;
+    }
+    return out;
+  }
+
+  // mini galpões: o menor modelo que atende a área; acima do maior, divide em galpões iguais
+  function galpaoUnits(area, ctx) {
+    const fit = CAT.MGM_LIST.filter(m => ctx.fits(m.L, m.W + m.eave));
+    if (!fit.length) return null;
+    const maxA = fit.reduce((a, m) => Math.max(a, m.A), 0);
+    const k = Math.max(1, ceil(area / maxA - 1e-9));
+    const per = area / k;
+    const best = fit.filter(m => m.A >= per * 0.97).sort((a, b) => a.A - b.A || a.L - b.L)[0]
+      || fit.slice().sort((a, b) => b.A - a.A)[0];
+    if (best.A < per * 0.97) ctx.flags.downsized = true;
+    return Array.from({ length: k }, () => unit([best.code]));
+  }
+
+  // salas e salões em módulos (CE acoplados ou MT) ou em mini galpão
+  function roomUnits(area, line, ctx, maxGroup) {
+    if (line === 'MGM') {
+      const g = galpaoUnits(area, ctx);
+      if (g) return g;
+      line = 'CE';
+    }
+    const R = ROOM[line];
+    const has6 = fitsU(ctx, [R[6].single]), has3 = fitsU(ctx, [R[3].single]);
+    if (!has6 && !has3) return [];
+    const out = [];
+    const build = (fam, n) => {
+      let max = fam.end ? maxGroup : 1;
+      while (max > 1 && !fitsU(ctx, coupledCodes(fam, max))) max--;
+      groupSizes(n, max).forEach(g => out.push(unit(coupledCodes(fam, g))));
+    };
+    const a6 = M(R[6].single).A, a3 = M(R[3].single).A;
+    if (has6) {
+      let n6 = Math.floor(area / a6 + 1e-9), n3 = 0;
+      const rem = area - n6 * a6;
+      if (rem > a6 * 0.10) {
+        if (!n6 && has3 && rem <= a3 * 1.04) n3 = 1; else n6++;
+      }
+      if (n6) build(R[6], n6);
+      if (n3) out.push(unit([R[3].single]));
+    } else {
+      ctx.flags.downsized = true;
+      build(R[3], Math.max(1, ceil(area / a3 - 0.04)));
+    }
+    return out;
+  }
+
+  // almoxarifado e depósito: containers marítimos (MT 1200 / 600 / 300) ou mini galpão
+  function storeUnits(area, line, ctx, kind) {
+    if (line === 'MGM') {
+      const g = galpaoUnits(area, ctx);
+      if (g) return g;
+    }
+    const big = 'MT1200', six = kind === 'almox' ? 'MT601.1' : 'MT600', three = kind === 'almox' ? 'MT301' : 'MT300';
+    const f12 = fitsU(ctx, [big]), f6 = fitsU(ctx, [six]), f3 = fitsU(ctx, [three]);
+    const A12 = M(big).A, A6 = M(six).A, A3 = M(three).A;
+    const tol = Math.max(A6 * 0.06, area * 0.12);
+    const out = [];
+    let rem = area;
+    if (f12) while (rem >= A12 - tol) { out.push(unit([big])); rem -= A12; }
+    else if (area >= A12) ctx.flags.downsized = true;
+    if (f6) while (rem > A3 + tol) { out.push(unit([six])); rem -= A6; }
+    if (rem > tol || !out.length) {
+      if (f3) out.push(unit([three]));
+      else if (f6) out.push(unit([six]));
+    }
+    if (!f6 && f3) ctx.flags.downsized = true;
+    return out;
+  }
+
+  // módulo fixo, com versão menor quando o de 6 m não cabe
+  const DOWN = {
+    CE602: 'CE302', CE603: 'CE303', 'CE603.1': 'CE303.1', MT602: 'MT302', MT603: 'MT301.1'
+  };
+  function fixedUnits(code, n, ctx) {
+    let c = code;
+    if (!fitsU(ctx, [c])) {
+      c = DOWN[code];
+      if (!c || !fitsU(ctx, [c])) return [];
+      ctx.flags.downsized = true;
+    }
+    return Array.from({ length: n || 1 }, () => unit([c]));
+  }
+
+  /* ---------- sanitários: vasos, mictórios, lavatórios e chuveiros por modelo ---------- */
+
+  const FX = ['v', 'm', 'l', 'c'];
+  const FX_NAME = { v: ['vaso sanitário', 'vasos sanitários'], m: ['mictório', 'mictórios'], l: ['lavatório', 'lavatórios'], c: ['chuveiro', 'chuveiros'] };
+  const fxText = (fx, keys) => (keys || FX).filter(k => fx[k]).map(k => `${fx[k]} ${FX_NAME[k][fx[k] === 1 ? 0 : 1]}`).join(', ');
+  const sumFx = codes => codes.reduce((s, c) => { FX.forEach(k => { s[k] += M(c).fx[k] || 0; }); return s; }, { v: 0, m: 0, l: 0, c: 0 });
+  const covers = (s, r) => FX.every(k => (s[k] || 0) >= (r[k] || 0));
+  const sanCost = code => M(code).L * M(code).W + 3.5; // área + custo por módulo (favorece menos módulos)
+
+  const SAN_SET = {
+    CE: ['CE604', 'CE605', 'CE606', 'CE304', 'CE305', 'CE306'],
+    MT: ['MT604.2', 'MT605.2', 'MT606', 'MT304', 'MT305', 'MT306']
+  };
+  const MINI = ['CE183.1', 'CE184', 'CE185', 'CE186'];
+
+  // combinação de menor custo (até maxN módulos) que atende a exigência
+  function bestCombo(req, cands, maxN) {
+    let best = null;
+    const sum = { v: 0, m: 0, l: 0, c: 0 }, picked = [];
+    (function rec(start, cost) {
+      if (best && cost >= best.cost) return;
+      if (covers(sum, req)) { best = { codes: picked.slice(), cost }; return; }
+      if (picked.length >= maxN) return;
+      for (let i = start; i < cands.length; i++) {
+        const fx = M(cands[i]).fx;
+        if (!FX.some(k => (fx[k] || 0) > 0 && sum[k] < (req[k] || 0))) continue;
+        FX.forEach(k => { sum[k] += fx[k] || 0; });
+        picked.push(cands[i]);
+        rec(i, cost + sanCost(cands[i]));
+        FX.forEach(k => { sum[k] -= fx[k] || 0; });
+        picked.pop();
+      }
+    })(0, 0);
+    return best;
+  }
+  function greedyCombo(req, cands) {
+    const codes = [], sum = { v: 0, m: 0, l: 0, c: 0 };
+    for (let guard = 0; guard < 400 && !covers(sum, req); guard++) {
+      let bi = null, bs = 0;
+      for (const c of cands) {
+        const fx = M(c).fx;
+        const gain = FX.reduce((a, k) => a + Math.min(fx[k] || 0, Math.max(0, (req[k] || 0) - sum[k])), 0) / sanCost(c);
+        if (gain > bs) { bs = gain; bi = c; }
+      }
+      if (!bi) break;
+      codes.push(bi);
+      FX.forEach(k => { sum[k] += M(bi).fx[k] || 0; });
+    }
+    return { codes };
+  }
+
+  function sanUnits(req, w, line, ctx) {
+    // sem exigência de chuveiros, usa só modelos sem chuveiro (ex.: CE 606 em vez de CE 604)
+    const okFx = c => (req.c || 0) > 0 || !(M(c).fx.c > 0);
+    const base = SAN_SET[line].filter(okFx);
+    const set = base.filter(c => fitsU(ctx, [c]));
+    if (set.length < base.length) ctx.flags.downsized = true;
+    let cands = set.slice();
+    if (w <= 12 || !cands.length) cands = cands.concat(MINI.filter(c => okFx(c) && fitsU(ctx, [c])));
+    if (!cands.length) return [];
+    const codes = [];
+    const rest = Object.assign({}, req);
+    // bloco que atende 20 pessoas, repetido; o restante é otimizado em separado
+    if (w >= 40) {
+      const blk = bestCombo({ v: 1, m: 2, l: 2, c: req.c ? 2 : 0 }, set.length ? set : cands, 3);
+      if (blk) {
+        const k = Math.floor(w / 20) - 1, bfx = sumFx(blk.codes);
+        for (let i = 0; i < k; i++) codes.push(...blk.codes);
+        FX.forEach(x => { rest[x] = Math.max(0, (rest[x] || 0) - k * bfx[x]); });
+      }
+    }
+    const tail = bestCombo(rest, cands, 4) || greedyCombo(rest, cands);
+    codes.push(...tail.codes);
+    // módulos maiores primeiro
+    codes.sort((a, b) => M(b).L * M(b).W - M(a).L * M(a).W);
+    return codes.map(c => unit([c]));
+  }
+
+  /* ---------- necessidades ---------- */
+
+  const need = (use, color, crit, units, extra) => Object.assign({ use, color, crit, units: units || [] }, extra || {});
+
+  function sanNeed(w, showers, ctx, use) {
+    const req = {
+      v: ceil(w / RULES.wcPer), m: ceil(w / RULES.urinalPer), l: ceil(w / RULES.sinkPer),
+      c: showers ? ceil(w / RULES.showerPer) : 0
+    };
+    const units = sanUnits(req, w, lineFor('san', 0, ctx), ctx);
+    const got = sumFx(units.map(u => u.codes[0]));
+    const rule = [`${req.v} ${FX_NAME.v[req.v === 1 ? 0 : 1]} (1 a cada 20)`, `${req.m} ${FX_NAME.m[req.m === 1 ? 0 : 1]} (1 a cada 10)`, `${req.l} ${FX_NAME.l[req.l === 1 ? 0 : 1]} (1 a cada 10)`];
+    if (showers) rule.push(`${req.c} ${FX_NAME.c[req.c === 1 ? 0 : 1]} (1 a cada 10)`);
+    const crit = `Exigido para ${plural(w, 'pessoa')}: ${rule.join(', ')}. Atendido: ${fxText(got, showers ? FX : ['v', 'm', 'l'])}.`;
+    return need(use || (showers ? 'Sanitários e chuveiros' : 'Sanitários'), C.indigo, crit, units, { fx: { req, got }, san: true });
+  }
+
+  function gamesNeed(w, ctx) {
+    const a = w * RULES.gamesM2;
+    return need('Área de jogos / vivência', C.teal, `${plural(w, 'pessoa')} × 2,0 m² = ${m2(a)}`, roomUnits(a, lineFor('hall', a, ctx), ctx, 3));
+  }
+
+  function officeNeed(use, people, color, ctx, label) {
+    const a = people * RULES.officeM2;
+    return need(use, color, `${plural(people, label || 'pessoa')} × 6 m² = ${m2(a)}`, roomUnits(a, lineFor('room', a, ctx), ctx, 3));
   }
 
   const PURPOSES = {
@@ -54,16 +289,22 @@
       label: 'Canteiro de obra', icon: 'i-helmet', strategy: 'perimeter', gap: 1.0, setback: 1.0, stack: true,
       layoutName: 'perimetral', freeLabel: 'Pátio de manobra e materiais', mixMode: 'block',
       hint: 'Considere o pico de trabalhadores na obra (próprios e terceirizados).',
-      program(w) {
-        const adm = Math.max(2, ceil(w / 15)), tr = turnsFor(w), seats = ceil(w / tr);
+      opts: ['officeN', 'storeM2', 'games'], storeLabel: 'Almoxarifado', storeDefault: 15,
+      program(w, ctx) {
         const n = [];
-        if (w >= 30) n.push(fixedNeed('Portaria / guarita', C.graphite, '3', 1, 'controle de acesso de pessoas e materiais (a partir de 30 trabalhadores)'));
-        n.push(areaNeed('Escritório de obra', C.slate, adm * 5, `${plural(adm, 'posto')} de engenharia e administração × 5 m²`, ['6', '12', '3']));
-        n.push(fixedNeed('Almoxarifado', C.brown, '6', Math.max(1, ceil(w / 50)), '1 módulo de 6 m a cada 50 trabalhadores'));
-        if (w >= 50) n.push(fixedNeed('Ambulatório', C.green, '6', 1, 'primeiros socorros (recomendado a partir de 50 trabalhadores)'));
-        n.push(areaNeed('Refeitório', C.amber, seats * 1.2, `${plural(seats, 'lugar', 'lugares')}${tr > 1 ? ` por turno (${tr} turnos)` : ''} × 1,2 m²`, ['12', '6']));
-        n.push(shower(w));
-        n.push(sanit(w, 20, 1));
+        if (w >= 30) n.push(need('Portaria / guarita', C.graphite, 'controle de acesso de pessoas e materiais, com banheiro (a partir de 30 trabalhadores)', fixedUnits(pick(ctx, 'CE303.1', 'MT301.1'), 1, ctx)));
+        const adm = ctx.officeN || Math.max(2, ceil(w / 15));
+        n.push(officeNeed('Escritório de obra', adm, C.slate, ctx));
+        const st = ctx.storeM2 == null ? this.storeDefault : ctx.storeM2;
+        if (st > 0) n.push(need('Almoxarifado', C.brown, `${m2(st)} informados conforme a demanda da obra (não há área mínima)`, storeUnits(st, lineFor('store', st, ctx), ctx, 'almox')));
+        if (w >= 50) n.push(need('Ambulatório', C.green, 'primeiros socorros, com lavatório e banheiro (recomendado a partir de 50 trabalhadores)', fixedUnits(pick(ctx, 'CE603', 'MT603'), 1, ctx)));
+        // sanitários antes dos salões: são obrigatórios e não podem ir para o 2º nível
+        n.push(sanNeed(w, true, ctx));
+        const v = vestArea(w);
+        n.push(need('Vestiário', C.blue, v.crit, roomUnits(v.a, lineFor('hall', v.a, ctx), ctx, 3)));
+        const aRef = w * RULES.messM2;
+        n.push(need('Refeitório', C.amber, `${plural(w, 'trabalhador', 'trabalhadores')} × 1,0 m² = ${m2(aRef)}`, roomUnits(aRef, lineFor('hall', aRef, ctx), ctx, 3)));
+        if (ctx.games) n.push(gamesNeed(w, ctx));
         return n;
       },
       why: [
@@ -73,18 +314,21 @@
       ]
     },
     escritorio: {
-      label: 'Escritório', icon: 'i-briefcase', strategy: 'rows', k: 2, gapAlong: 1.2, corridor: 2.5, start: 'front', setback: 1.0, stack: true,
+      label: 'Escritório', icon: 'i-briefcase', strategy: 'rows', k: 1, gapAlong: 1.2, corridor: 2.5, start: 'front', setback: 1.0, stack: true,
       layoutName: 'em blocos acoplados', freeLabel: 'Área livre / estacionamento', mixMode: 'spread',
       hint: 'Pessoas que trabalham no escritório ao mesmo tempo.',
-      program(w) {
-        const n = [areaNeed('Escritório', C.orange, w * 6, `${plural(w, 'posto')} de trabalho × 6 m²`, ['12', '6', '3'])];
-        if (w >= 6) n.push(fixedNeed('Sala de reunião', C.slate, w >= 25 ? '12' : '6', 1, w >= 25 ? 'reuniões de até 12 pessoas' : 'reuniões de até 6 pessoas'));
-        n.push(fixedNeed('Copa', C.amber, w > 20 ? '6' : '3', Math.max(1, ceil(w / 40)), 'apoio para café e refeições rápidas'));
-        n.push(sanit(w, 20, w > 10 ? 2 : 1));
+      program(w, ctx) {
+        const n = [officeNeed('Escritório', w, C.orange, ctx, 'posto')];
+        if (w >= 6) {
+          const a = w >= 25 ? 27 : 13;
+          n.push(need('Sala de reunião', C.slate, w >= 25 ? 'reuniões de até 12 pessoas' : 'reuniões de até 6 pessoas', roomUnits(a, lineFor('room', a, ctx), ctx, 2)));
+        }
+        n.push(need('Copa', C.amber, 'apoio para café e refeições rápidas', fixedUnits(w > 20 ? pick(ctx, 'CE602', 'MT602') : pick(ctx, 'CE302', 'MT302'), Math.max(1, ceil(w / 40)), ctx)));
+        n.push(sanNeed(w, false, ctx));
         return n;
       },
       why: [
-        'Módulos acoplados lado a lado formando salas maiores, com corredores de circulação de 2,5 m entre os blocos.',
+        'Módulos acoplados lado a lado formando salas amplas, com corredores de circulação de 2,5 m entre os blocos.',
         'Conjunto implantado próximo ao acesso, reduzindo o percurso de colaboradores e clientes.',
         'Copa, sanitários e sala de reunião distribuídos entre os escritórios para atender todo o conjunto.'
       ]
@@ -93,12 +337,18 @@
       label: 'Alojamento', icon: 'i-bed', strategy: 'rows', k: 1, gapAlong: 1.5, corridor: 3.0, start: 'back', setback: 1.5, stack: true,
       layoutName: 'em fileiras ventiladas', freeLabel: 'Área de convivência', mixMode: 'spread',
       hint: 'Trabalhadores que vão dormir no alojamento.',
-      program(w) {
-        const n = [unitNeed('Dormitório', C.orange, w, { '12': 8, '6': 4 }, `${plural(w, 'cama')} em beliches (até 8 por módulo de 12 m, ≈ 3,5 m² por pessoa)`)];
-        n.push(sanit(w, 20, 1));
-        n.push(shower(w, 'Banheiro com chuveiros'));
-        if (w >= 8) n.push(fixedNeed('Lavanderia', C.teal, w > 40 ? '6' : '3', 1, 'lavagem e secagem de roupas'));
-        if (w >= 20) n.push(areaNeed('Convivência', C.amber, w * 1.0, `sala de convivência e TV, 1 m² por pessoa`, ['12', '6']));
+      opts: ['bed', 'games'],
+      program(w, ctx) {
+        const bunk = ctx.bed === 'beliche';
+        const nb = ceil(w / 2);
+        const a = bunk ? nb * RULES.bunkM2 : w * RULES.bedM2;
+        const crit = bunk
+          ? `${plural(nb, 'beliche')} para ${plural(w, 'pessoa')} × 4,5 m² por beliche = ${m2(a)}`
+          : `${plural(w, 'cama')} × 3,5 m² por pessoa = ${m2(a)}`;
+        const n = [need('Dormitório', C.orange, crit, roomUnits(a, lineFor('hall', a, ctx), ctx, 2))];
+        n.push(sanNeed(w, true, ctx));
+        if (w >= 8) n.push(need('Lavanderia', C.teal, 'lavagem e secagem de roupas', fixedUnits(w > 40 ? pick(ctx, 'CE602', 'MT602') : pick(ctx, 'CE302', 'MT302'), 1, ctx)));
+        if (ctx.games) n.push(gamesNeed(w, ctx));
         return n;
       },
       why: [
@@ -110,13 +360,14 @@
     deposito: {
       label: 'Depósito / Almoxarifado', icon: 'i-box', strategy: 'rows', k: 1, gapAlong: 0.6, corridor: 8.0, start: 'back', setback: 1.0, stack: false,
       layoutName: 'linear com pátio de carga', freeLabel: 'Área de manobra e carga', mixMode: 'block',
-      hint: 'Funcionários que trabalham no depósito (o volume de armazenagem é calculado pela área disponível).',
+      hint: 'Funcionários que trabalham no depósito.',
+      opts: ['storeM2'], storeLabel: 'Área de armazenagem', storeDefault: 60,
       program(w, ctx) {
-        const storeM2 = Math.max(28, ctx.availM2 * 0.22);
-        const eq = Math.max(2, Math.min(80, Math.round(storeM2 / 14.8))); // em módulos de 6 m
-        const n = [unitNeed('Depósito', C.orange, eq, { '12': 2, '6': 1 }, `≈ ${Math.round(storeM2)} m² de armazenagem (22% da área disponível), preservando o pátio de manobra`)];
-        n.push(fixedNeed('Escritório / controle', C.slate, w > 3 ? '6' : '3', 1, 'controle de entrada e saída do estoque'));
-        n.push(sanit(w, 20, 1));
+        const st = ctx.storeM2 == null ? this.storeDefault : ctx.storeM2;
+        const n = [];
+        if (st > 0) n.push(need('Depósito', C.orange, `${m2(st)} de armazenagem informados conforme a demanda (não há área mínima)`, storeUnits(st, lineFor('store', st, ctx), ctx, 'deposito')));
+        n.push(need('Escritório / controle', C.slate, 'controle de entrada e saída do estoque', fixedUnits(w > 3 ? pick(ctx, 'CE602', 'MT602') : pick(ctx, 'CE302', 'MT302'), 1, ctx)));
+        n.push(sanNeed(w, false, ctx));
         return n;
       },
       why: [
@@ -126,18 +377,21 @@
       ]
     },
     refeitorio: {
-      label: 'Refeitório', icon: 'i-utensils', strategy: 'rows', k: 3, gapAlong: 1.5, corridor: 3.0, start: 'front', setback: 1.0, stack: false,
+      label: 'Refeitório', icon: 'i-utensils', strategy: 'rows', k: 1, gapAlong: 1.5, corridor: 3.0, start: 'front', setback: 1.0, stack: false,
       layoutName: 'em salões acoplados', freeLabel: 'Área externa', mixMode: 'block',
-      hint: 'Trabalhadores atendidos pelo refeitório (os turnos são calculados automaticamente).',
-      program(w) {
-        const tr = turnsFor(w), seats = ceil(w / tr);
-        const n = [areaNeed('Salão', C.orange, seats * 1.2, `${plural(seats, 'lugar', 'lugares')} por turno${tr > 1 ? ` (${tr} turnos para ${w} pessoas)` : ''} × 1,2 m²`, ['12', '6'])];
-        n.push(fixedNeed('Cozinha', C.amber, seats <= 60 ? '6' : '12', seats > 150 ? 2 : 1, 'preparo e distribuição das refeições'));
-        n.push(sanit(seats, 40, 2, 'WC'));
+      hint: 'Pessoas atendidas pelo refeitório ao mesmo tempo.',
+      opts: ['games'],
+      program(w, ctx) {
+        const a = w * RULES.messM2;
+        const n = [need('Salão', C.orange, `${plural(w, 'pessoa')} × 1,0 m² = ${m2(a)}`, roomUnits(a, lineFor('hall', a, ctx), ctx, 3))];
+        const ka = Math.max(13, a * 0.25);
+        n.push(need('Cozinha', C.amber, `preparo e distribuição das refeições (≈ 25% do salão, ${m2(ka)})`, roomUnits(ka, lineFor('room', ka, ctx), ctx, 2)));
+        n.push(sanNeed(w, false, ctx));
+        if (ctx.games) n.push(gamesNeed(w, ctx));
         return n;
       },
       why: [
-        'Módulos acoplados em blocos de três, formando salões amplos e contínuos.',
+        'Módulos acoplados formando salões amplos e contínuos.',
         'Cozinha anexa ao salão, com instalações hidráulicas agrupadas.',
         'Corredores de 3 m para fluxo de entrada e saída nos horários de pico.'
       ]
@@ -146,8 +400,12 @@
       label: 'Vestiário / Banheiro', icon: 'i-shower', strategy: 'rows', k: 2, gapAlong: 1.2, corridor: 2.0, start: 'front', setback: 1.0, stack: false,
       layoutName: 'em pares acoplados', freeLabel: 'Área livre', mixMode: 'spread',
       hint: 'Trabalhadores que usarão vestiários e banheiros no maior turno.',
-      program(w) {
-        return [shower(w, 'Vestiário'), sanit(w, 20, w > 10 ? 2 : 1, 'Banheiro')];
+      program(w, ctx) {
+        const v = vestArea(w);
+        return [
+          need('Vestiário', C.blue, v.crit, roomUnits(v.a, lineFor('hall', v.a, ctx), ctx, 3)),
+          sanNeed(w, true, ctx)
+        ];
       },
       why: [
         'Módulos sanitários acoplados em pares, concentrando as redes de água e esgoto.',
@@ -159,11 +417,11 @@
       label: 'Comercial / Quiosque', icon: 'i-store', strategy: 'perimeter', gap: 2.0, setback: 1.0, stack: false,
       layoutName: 'em U com praça central', freeLabel: 'Praça central', mixMode: 'block',
       hint: 'Funcionários das lojas e quiosques.',
-      program(w) {
+      program(w, ctx) {
         const lojas = Math.max(1, ceil(w / 3));
-        const n = [fixedNeed('Loja / quiosque', C.orange, '6', lojas, '1 loja de 6 m a cada 3 funcionários')];
-        if (w >= 9) n.push(fixedNeed('Depósito de apoio', C.brown, '6', 1, 'estoque das lojas'));
-        n.push(sanit(w, 10, 2, 'WC'));
+        const n = [need('Loja / quiosque', C.orange, '1 loja de 6 m a cada 3 funcionários', fixedUnits(pick(ctx, 'CE602', 'MT602'), lojas, ctx))];
+        if (w >= 9) n.push(need('Depósito de apoio', C.brown, 'estoque das lojas', storeUnits(13.5, 'MT', ctx, 'almox')));
+        n.push(sanNeed(w, false, ctx));
         return n;
       },
       why: [
@@ -176,12 +434,12 @@
       label: 'Eventos / Estandes', icon: 'i-flag', strategy: 'perimeter', gap: 2.5, setback: 1.0, stack: false,
       layoutName: 'perimetral com área central', freeLabel: 'Área do evento', mixMode: 'block',
       hint: 'Equipe de trabalho do evento (expositores, apoio e organização).',
-      program(w) {
+      program(w, ctx) {
         const st = Math.max(2, ceil(w / 2));
         return [
-          fixedNeed('Apoio / bilheteria', C.slate, '6', 1, 'credenciamento, bilheteria e apoio à organização'),
-          fixedNeed('Estande', C.orange, '3', st, '1 estande a cada 2 integrantes da equipe'),
-          sanit(w, 10, 2, 'WC')
+          need('Apoio / bilheteria', C.slate, 'credenciamento, bilheteria e apoio à organização', fixedUnits(pick(ctx, 'CE602', 'MT602'), 1, ctx)),
+          need('Estande', C.orange, '1 estande de 3 m a cada 2 integrantes da equipe', fixedUnits(pick(ctx, 'CE302', 'MT302'), st, ctx)),
+          sanNeed(w, false, ctx)
         ];
       },
       why: [
@@ -194,11 +452,12 @@
       label: 'Sala de aula', icon: 'i-book', strategy: 'rows', k: 1, gapAlong: 2.0, corridor: 4.0, start: 'back', setback: 1.5, stack: true,
       layoutName: 'em fileiras com pátio', freeLabel: 'Pátio', mixMode: 'spread',
       hint: 'Inclua alunos e professores presentes ao mesmo tempo.',
-      program(w) {
+      program(w, ctx) {
+        const a = w * 1.4;
         return [
-          unitNeed('Sala de aula', C.orange, w, { '12': 20, '6': 10 }, `${plural(w, 'pessoa')}, até 20 por sala de 12 m (≈ 1,4 m² por aluno)`),
-          fixedNeed('Coordenação', C.slate, w >= 60 ? '12' : '6', 1, 'coordenação e sala dos professores'),
-          sanit(w, 25, 2, 'WC')
+          need('Sala de aula', C.orange, `${plural(w, 'pessoa')} × 1,4 m² = ${m2(a)}`, roomUnits(a, lineFor('hall', a, ctx), ctx, 3)),
+          need('Coordenação', C.slate, 'coordenação e sala dos professores', fixedUnits(pick(ctx, 'CE602', 'MT602'), 1, ctx)),
+          sanNeed(w, false, ctx)
         ];
       },
       why: [
@@ -208,20 +467,21 @@
       ]
     },
     saude: {
-      label: 'Saúde', icon: 'i-cross', strategy: 'rows', k: 2, gapAlong: 1.5, corridor: 3.0, start: 'front', setback: 1.0, stack: false,
+      label: 'Saúde', icon: 'i-cross', strategy: 'rows', k: 1, gapAlong: 1.5, corridor: 3.0, start: 'front', setback: 1.0, stack: false,
       layoutName: 'em blocos acoplados', freeLabel: 'Área de espera externa', mixMode: 'spread',
       hint: 'Profissionais de saúde e equipe de apoio.',
-      program(w) {
+      program(w, ctx) {
+        const ra = Math.max(13, w * 1.5);
         const n = [
-          fixedNeed('Consultório', C.orange, '6', Math.max(1, ceil(w / 2)), '1 consultório a cada 2 profissionais'),
-          fixedNeed('Recepção / espera', C.slate, w > 6 ? '12' : '6', 1, 'recepção e espera de pacientes')
+          need('Consultório', C.orange, '1 consultório com lavatório e banheiro a cada 2 profissionais', fixedUnits(pick(ctx, 'CE603.1', 'MT603'), Math.max(1, ceil(w / 2)), ctx)),
+          need('Recepção / espera', C.slate, `recepção e espera de pacientes (${m2(ra)})`, roomUnits(ra, lineFor('room', ra, ctx), ctx, 2))
         ];
-        if (w >= 6) n.push(fixedNeed('DML / expurgo', C.teal, '3', 1, 'material de limpeza e expurgo'));
-        n.push(sanit(w, 10, 2, 'WC'));
+        if (w >= 6) n.push(need('DML / expurgo', C.teal, 'material de limpeza e expurgo', fixedUnits(pick(ctx, 'CE302', 'MT302'), 1, ctx)));
+        n.push(sanNeed(w, false, ctx));
         return n;
       },
       why: [
-        'Consultórios acoplados em pares, otimizando instalações e fluxos internos.',
+        'Consultórios com banheiro próprio, otimizando instalações e fluxos internos.',
         'Conjunto próximo ao acesso, facilitando a chegada de pacientes.',
         'Corredores de 3 m compatíveis com macas e cadeiras de rodas.'
       ]
@@ -230,8 +490,12 @@
       label: 'Outro', icon: 'i-dots', strategy: 'rows', k: 1, gapAlong: 1.5, corridor: 2.5, start: 'front', setback: 1.0, stack: true,
       layoutName: 'em fileiras', freeLabel: 'Área livre', mixMode: 'block',
       hint: 'Pessoas que usarão a estrutura ao mesmo tempo.',
-      program(w) {
-        return [areaNeed('Módulo de uso geral', C.orange, w * 5, `${plural(w, 'pessoa')} × 5 m²`, ['6', '12', '3']), sanit(w, 20, 1)];
+      opts: ['games'],
+      program(w, ctx) {
+        const a = w * 5;
+        const n = [need('Módulo de uso geral', C.orange, `${plural(w, 'pessoa')} × 5 m² = ${m2(a)}`, roomUnits(a, lineFor('room', a, ctx), ctx, 3)), sanNeed(w, false, ctx)];
+        if (ctx.games) n.push(gamesNeed(w, ctx));
+        return n;
       },
       why: [
         'Módulos organizados em fileiras regulares, otimizando o aproveitamento do terreno.',
@@ -241,76 +505,29 @@
     }
   };
 
-  // tamanho permitido mais próximo (para baixo) quando o desejado não cabe no terreno
-  function downSize(sk, fit) {
-    const i = SIZE_ORDER.indexOf(sk);
-    for (let j = i; j < SIZE_ORDER.length; j++) if (fit.has(SIZE_ORDER[j])) return SIZE_ORDER[j];
-    for (let j = i - 1; j >= 0; j--) if (fit.has(SIZE_ORDER[j])) return SIZE_ORDER[j];
-    return null;
-  }
-
-  // converte uma necessidade em módulos (lista de chaves de tamanho)
-  function needToSizes(nd, fit) {
-    const out = [];
-    if (nd.kind === 'fixed') {
-      const s = downSize(nd.size, fit);
-      if (!s) return out;
-      const mult = Math.max(1, Math.round(SIZES[nd.size].L / SIZES[s].L));
-      for (let i = 0; i < nd.n * mult; i++) out.push(s);
-      return out;
-    }
-    if (nd.kind === 'area') {
-      let opts = nd.sizes.filter(s => fit.has(s));
-      if (!opts.length) { const s = downSize(nd.sizes[0], fit); if (s) opts = [s]; else return out; }
-      opts.sort((a, b) => SIZES[b].A - SIZES[a].A);
-      let rem = nd.m2;
-      for (const s of opts) while (rem >= SIZES[s].A * 0.85) { out.push(s); rem -= SIZES[s].A; }
-      if (rem > 0.5 || !out.length) {
-        const asc = opts.slice().reverse();
-        out.push(asc.find(s => SIZES[s].A >= rem) || opts[0]);
-      }
-      return out;
-    }
-    // unidades (camas, chuveiros, conjuntos sanitários…)
-    let opts = Object.keys(nd.per).filter(s => fit.has(s));
-    if (!opts.length) {
-      const s = downSize(Object.keys(nd.per).sort((a, b) => SIZES[b].L - SIZES[a].L)[0], fit);
-      if (!s) return out;
-      const ref = Object.keys(nd.per)[0], cap = Math.max(1, Math.floor(nd.per[ref] * SIZES[s].L / SIZES[ref].L));
-      for (let i = 0; i < ceil(nd.n / cap); i++) out.push(s);
-      return out;
-    }
-    opts.sort((a, b) => nd.per[b] - nd.per[a]);
-    let rem = nd.n;
-    const big = opts[0];
-    while (rem >= nd.per[big] * 0.75) { out.push(big); rem -= nd.per[big]; }
-    if (rem > 0) {
-      const asc = opts.slice().reverse();
-      out.push(asc.find(s => nd.per[s] >= rem) || big);
-    }
-    return out;
-  }
-
   /**
-   * Programa de necessidades: lista de necessidades com os módulos de cada uma.
-   * fit = tamanhos de módulo que cabem no terreno.
+   * Programa de necessidades: lista de necessidades com as unidades (modelos do catálogo) de cada uma.
+   * opts = { availM2, fits(L, W), line, bed, games, storeM2, officeN }
    */
-  function program(purpose, workers, ctx) {
+  function program(purpose, workers, opts) {
     const P = PURPOSES[purpose] || PURPOSES.outro;
     const w = Math.max(1, Math.round(workers || 1));
-    const fit = (ctx && ctx.fit) || new Set(SIZE_ORDER);
-    const needs = P.program(w, Object.assign({ availM2: 0 }, ctx || {}));
+    const ctx = Object.assign({ availM2: 0, line: 'auto', bed: 'cama', games: false, storeM2: null, officeN: null }, opts || {});
+    ctx.fits = ctx.fits || (() => true);
+    ctx.flags = { downsized: false, storeMT: false };
+    const needs = P.program.call(P, w, ctx).filter(nd => nd.units.length);
     needs.forEach(nd => {
-      nd.sizes = needToSizes(nd, fit);
-      nd.count = nd.sizes.length;
-      nd.bySize = {};
-      nd.sizes.forEach(s => { nd.bySize[s] = (nd.bySize[s] || 0) + 1; });
-      nd.footM2 = nd.sizes.reduce((a, s) => a + SIZES[s].L * MOD_W, 0);
+      nd.count = nd.units.reduce((a, u) => a + u.codes.length, 0);
+      nd.byModel = {};
+      nd.units.forEach(u => u.codes.forEach(c => { nd.byModel[c] = (nd.byModel[c] || 0) + 1; }));
+      nd.footM2 = nd.units.reduce((a, u) => a + u.L * u.Wb, 0);
+      nd.coupled = nd.units.filter(u => u.codes.length > 1).length;
     });
-    return needs.filter(nd => nd.count > 0);
+    needs.flags = ctx.flags;
+    return needs;
   }
 
-  const sizesText = bySize => SIZE_ORDER.filter(s => bySize[s]).map(s => `${bySize[s]} × ${SIZES[s].label}`).join(' + ');
+  const modelsText = byModel => Object.keys(byModel).map(c => `${byModel[c]} × ${M(c).name}`).join(' + ');
 
   // Frente do terreno -> transformação para um quadro onde a frente fica "embaixo"
   const FRONT = {
@@ -756,11 +973,10 @@
     return true;
   }
 
-  // algum módulo deste tamanho cabe no terreno?
-  function fitsIn(pl, sk, mpc) {
+  // um retângulo L × W (em células) cabe na área utilizável deste terreno?
+  function fitsIn(pl, L, Wd) {
     const w = pl.A.w, h = pl.A.h;
     if (!pl.ii) pl.ii = integral(pl.usable, w, h);
-    const L = SIZES[sk].L / mpc, Wd = MOD_W / mpc;
     for (const [rw, rh] of [[L, Wd], [Wd, L]]) {
       const cw = Math.ceil(rw), ch = Math.ceil(rh);
       for (let y = 0; y + ch <= h; y++) for (let x = 0; x + cw <= w; x++)
@@ -770,15 +986,15 @@
   }
 
   // containers encostados nas divisas, em cadeia a partir do acesso (tamanhos variados)
-  function perimeterPlace(U, dt, w, h, seq, Wc, g, acc) {
+  function perimeterPlace(U, dt, w, h, seq, g, acc) {
     const ii = integral(U, w, h);
-    const q = Math.max(1, Wc * 0.3);
+    const q = Math.max(1, Math.min(...seq.map(m => m.Wc)) * 0.3);
     const step = Math.max(1, Math.floor(Math.sqrt((w * h) / 22000)));
     const cand = {};
     for (const m of seq) {
       if (cand[m.key]) continue;
       const list = [];
-      for (const [rw, rh] of [[m.Lc, Wc], [Wc, m.Lc]]) {
+      for (const [rw, rh] of [[m.Lc, m.Wc], [m.Wc, m.Lc]]) {
         const cw = Math.ceil(rw), ch = Math.ceil(rh);
         for (let y = 0; y + ch <= h; y += step) for (let x = 0; x + cw <= w; x += step) {
           if (sumRect(ii, w, x, y, cw, ch) !== cw * ch) continue;
@@ -811,27 +1027,31 @@
   }
 
   // fileiras (bandas) de containers, com acoplamento k e corredores (tamanhos variados)
-  function rowsPlace(U, w, h, seq, Wc, k, gA, cor) {
+  function rowsPlace(U, w, h, seq, k, gA, cor) {
     const ii = integral(U, w, h);
     const valid = (x, y, rw, rh) => rectFree(ii, w, h, x, y, rw, rh);
     const out = [], q = seq.slice();
+    const minW = Math.min(...seq.map(m => m.Wc));
     let y = 0;
-    while (y + Wc <= h + 1e-6 && q.length) {
+    while (y + minW <= h + 1e-6 && q.length) {
       const band = [];
-      let x = 0;
+      let x = 0, bandH = 0;
       while (x < w && q.length) {
         let pick = -1;
-        for (let j = 0; j < Math.min(q.length, 8); j++) if (valid(x, y, q[j].Lc, Wc)) { pick = j; break; }
+        for (let j = 0; j < Math.min(q.length, 8); j++) if (valid(x, y, q[j].Lc, q[j].Wc)) { pick = j; break; }
         if (pick < 0) { x += 1; continue; }
         const m = q.splice(pick, 1)[0];
-        band.push({ x, y, w: m.Lc, h: Wc, mod: m });
+        band.push({ x, y, w: m.Lc, h: m.Wc, mod: m });
+        let hh = m.Wc;
         for (let j = 1; j < k; j++) {
-          const yy = y + j * Wc;
+          const yy = y + j * m.Wc;
           let ix = -1;
           for (let t = 0; t < Math.min(q.length, 6); t++) if (q[t].key === m.key && q[t].use === m.use) { ix = t; break; }
-          if (ix < 0 || !valid(x, yy, m.Lc, Wc)) break;
-          band.push({ x, y: yy, w: m.Lc, h: Wc, mod: q.splice(ix, 1)[0] });
+          if (ix < 0 || !valid(x, yy, m.Lc, m.Wc)) break;
+          band.push({ x, y: yy, w: m.Lc, h: m.Wc, mod: q.splice(ix, 1)[0] });
+          hh += m.Wc;
         }
+        bandH = Math.max(bandH, hh);
         x += m.Lc + gA;
       }
       if (band.length) {
@@ -841,7 +1061,7 @@
         const sh = Math.floor(s / 2);
         if (sh) band.forEach(r => { r.x += sh; });
         out.push(...band);
-        y += k * Wc + cor;
+        y += bandH + cor;
       } else y += 1;
     }
     return { placed: out, rest: q };
@@ -849,17 +1069,16 @@
 
   function placeSeq(pl, P, seq, mpc) {
     if (!seq.length) return { placed: [], rest: [] };
-    const Wd = MOD_W / mpc;
-    seq.forEach(m => { m.Lc = SIZES[m.key].L / mpc; });
+    seq.forEach(m => { m.Lc = m.L / mpc; m.Wc = m.W / mpc; });
     let res;
     if (P.strategy === 'perimeter') {
-      res = perimeterPlace(pl.usable, pl.dt, pl.A.w, pl.A.h, seq, Wd, P.gap / mpc, pl.accessA);
+      res = perimeterPlace(pl.usable, pl.dt, pl.A.w, pl.A.h, seq, P.gap / mpc, pl.accessA);
     } else {
       let best = null;
       for (const vert of [false, true]) {
         const fr = { flipY: P.start === 'front', transpose: vert };
         const M = applyFrame(pl.usable, pl.A.w, pl.A.h, fr);
-        const r = rowsPlace(M.m, M.w, M.h, seq, Wd, P.k, P.gapAlong / mpc, P.corridor / mpc);
+        const r = rowsPlace(M.m, M.w, M.h, seq, P.k, P.gapAlong / mpc, P.corridor / mpc);
         r.placed = r.placed.map(q => Object.assign(invRect(q, fr, pl.A.w, pl.A.h), { mod: q.mod }));
         const pref = vert ? pl.A.h > pl.A.w : pl.A.w >= pl.A.h;
         if (!best || r.placed.length > best.placed.length || (r.placed.length === best.placed.length && pref && !best.pref)) best = Object.assign(r, { pref });
@@ -924,14 +1143,21 @@
     const terrainM2 = prep.reduce((a, p) => a + p.terrainM2, 0);
     const workers = Math.max(1, Math.round(o.workers || 1));
 
-    // tamanhos de módulo que cabem em algum terreno e programa de necessidades
-    const fit = new Set(SIZE_ORDER.filter(sk => prep.some(pl => fitsIn(pl, sk, mpc))));
-    const needs = fit.size ? program(o.purpose, workers, { availM2, fit }) : [];
+    // programa de necessidades com os modelos do catálogo que cabem em algum terreno
+    const fitMemo = new Map();
+    const fits = (L, W) => {
+      const key = L.toFixed(2) + 'x' + W.toFixed(2);
+      if (!fitMemo.has(key)) fitMemo.set(key, prep.some(pl => fitsIn(pl, L / mpc, W / mpc)));
+      return fitMemo.get(key);
+    };
+    const needs = program(o.purpose, workers, {
+      availM2, fits, line: o.line, bed: o.bed, games: o.games, storeM2: o.storeM2, officeN: o.officeN
+    });
 
     // cada necessidade é dividida entre os terrenos proporcionalmente à área disponível
     const shares = prep.map(() => []);
     needs.forEach((nd, ni) => {
-      const mods = nd.sizes.map(key => ({ key, use: nd.use, color: nd.color, need: ni }));
+      const mods = nd.units.map(u => Object.assign({}, u, { key: unitKey(u), use: nd.use, color: nd.color, need: ni }));
       const al = largestRemainder(mods.length, prep.map(p => p.availM2));
       let c = 0;
       al.forEach((n, li) => { shares[li].push(...mods.slice(c, c + n)); c += n; });
@@ -961,7 +1187,8 @@
       const bb = bboxPx(an, pl.lot.bbox);
       rects.forEach(r => items.push({
         x: (r.x + pl.x0) * k, y: (r.y + pl.y0) * k, w: r.w * k, h: r.h * k, lot: li,
-        use: r.mod.use, color: r.mod.color, key: r.mod.key
+        use: r.mod.use, color: r.mod.color, key: r.mod.key, codes: r.mod.codes, line: r.mod.line,
+        L: r.mod.L, Wb: r.mod.Wb, eaveFrac: r.mod.eave / r.mod.W, stackable: r.mod.stackable
       }));
       const acc = invPoint(pl.accessA, pl.F, pl.W, pl.H);
       const fs = freeSpot(pl, rects, mpc);
@@ -992,31 +1219,40 @@
     const unplacedMods = [];
     for (const m of carry) {
       let host = null;
-      if (P.stack) {
+      if (P.stack && m.stackable) {
         host = items.find(it => !it.stacked && it.key === m.key && it.use === m.use) || items.find(it => !it.stacked && it.key === m.key);
       }
-      if (host) { host.stacked = true; host.upper = { use: m.use, color: m.color, key: m.key }; stackedCount++; }
+      if (host) { host.stacked = true; host.upper = { use: m.use, color: m.color, key: m.key, codes: m.codes }; stackedCount += m.codes.length; }
       else unplacedMods.push(m);
     }
 
-    // legenda por uso
+    // legenda por uso (contagem em módulos) e modelos usados
     const legendMap = new Map();
-    const addLeg = (use, color, key, lot) => {
-      const e = legendMap.get(use) || { name: use, color, count: 0, lots: new Set(), bySize: {} };
-      e.count++; e.lots.add(lot); e.bySize[key] = (e.bySize[key] || 0) + 1;
+    const byModel = {};
+    const addLeg = (use, color, codes, lot) => {
+      const e = legendMap.get(use) || { name: use, color, count: 0, lots: new Set(), byModel: {} };
+      codes.forEach(c => {
+        e.count++; e.byModel[c] = (e.byModel[c] || 0) + 1;
+        const bm = byModel[c] || (byModel[c] = { code: c, count: 0, uses: [] });
+        bm.count++;
+        if (!bm.uses.includes(use)) bm.uses.push(use);
+      });
+      e.lots.add(lot);
       legendMap.set(use, e);
     };
     items.forEach(it => {
-      addLeg(it.use, it.color, it.key, it.lot);
-      if (it.upper) addLeg(it.upper.use, it.upper.color, it.upper.key, it.lot);
+      addLeg(it.use, it.color, it.codes, it.lot);
+      if (it.upper) addLeg(it.upper.use, it.upper.color, it.upper.codes, it.lot);
     });
     const legend = needs.map(nd => legendMap.get(nd.use)).filter(Boolean)
       .filter((e, i, a) => a.indexOf(e) === i);
 
-    const occupiedM2 = items.reduce((a, it) => a + SIZES[it.key].L * MOD_W, 0);
-    const units = items.length + stackedCount;
+    const occupiedM2 = items.reduce((a, it) => a + it.L * it.Wb, 0);
+    const units = items.reduce((a, it) => a + it.codes.length, 0) + stackedCount;
     const requested = needs.reduce((a, nd) => a + nd.count, 0);
     const footM2 = needs.reduce((a, nd) => a + nd.footM2, 0);
+    const unplacedCount = unplacedMods.reduce((a, m) => a + m.codes.length, 0);
+    const linesUsed = [...new Set(Object.keys(byModel).map(c => MODELS[c].line))];
 
     // validador para ajustes manuais (arrastar / girar)
     const allowG = new Uint8Array(an.gw * an.gh);
@@ -1033,14 +1269,14 @@
       return true;
     };
 
-    const sizesUsed = SIZE_ORDER.filter(s => items.some(it => it.key === s || (it.upper && it.upper.key === s)));
     return {
       lots: outLots, items, legend, needs, workers,
-      sizesUsed, sizeLabel: sizesUsed.map(s => SIZES[s].label).join(' / ') || '—',
-      fit: SIZE_ORDER.filter(s => fit.has(s)), noTwelve: !fit.has('12') && fit.size > 0, noFit: !fit.size,
+      byModel, linesUsed, lineChoice: o.line || 'auto',
+      linesLabel: linesUsed.map(l => CAT.LINES[l].tag).join(', ') || '—',
+      downsized: needs.flags.downsized, storeMT: needs.flags.storeMT, noFit: !needs.length,
       purposeKey: o.purpose, purposeLabel: P.label, layoutName: P.layoutName, freeLabel: P.freeLabel,
-      requested, units, stackedCount, unplaced: unplacedMods.length,
-      unplacedUses: unplacedMods.map(m => m.use),
+      requested, units, stackedCount, unplaced: unplacedCount,
+      unplacedUses: unplacedMods.reduce((a, m) => a.concat(m.codes.map(() => m.use)), []),
       areaM2: availM2, terrainM2, builtM2: V ? V.builtM2 : null, footM2,
       occupiedM2, freeM2: Math.max(0, availM2 - occupiedM2), occupancy: availM2 ? occupiedM2 / availM2 : 0,
       pxPerM: ppm, mpc, detected: pool.length, manual, fallback: an.fallback && !manual, vector: !!V,
@@ -1050,6 +1286,6 @@
 
   root.Planner = {
     analyze, plan, program, fromVector, manualComps, compPath, compOutline, regionPaths, areaOf, bboxPx, unionBox,
-    metersPerCell, mpcFromArea, sizesText, PURPOSES, SIZES, SIZE_ORDER, MOD_W
+    metersPerCell, mpcFromArea, modelsText, fxText, PURPOSES, RULES, MODELS
   };
 })(window);

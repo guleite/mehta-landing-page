@@ -18,7 +18,7 @@
   const state = {
     step: 1, src: null, dataURL: '', W: 0, H: 0, u: 1, an: null, isSample: false,
     mode: 'draw', upl: null, vec: null, scaleBy: 'width', edHint: '',
-    manual: [], drawing: false, front: 'bottom', purpose: null,
+    manual: [], drawing: false, front: 'bottom', purpose: null, line: 'auto', bed: 'cama', storeFor: null,
     result: null, opts: null, sel: -1, baseAlerts: [], busy: false
   };
   const plural = (n, s, p) => `${fmt(n)} ${n === 1 ? s : (p || s + 's')}`;
@@ -186,8 +186,42 @@
     $('#purposeOther').hidden = k !== 'outro';
     if (k === 'outro' && focusOther) $('#purposeOther').focus();
     $('#workersHint').textContent = P.PURPOSES[k].hint || 'Pessoas que utilizarão a estrutura ao mesmo tempo.';
+    showOpts(k);
     updatePreview();
   }
+
+  // campos extras de cada finalidade (tipo de cama, almoxarifado, equipe do escritório, área de jogos)
+  function showOpts(k) {
+    const PP = P.PURPOSES[k], opts = (PP && PP.opts) || [];
+    $$('#purposeOpts [data-opt]').forEach(el => { el.hidden = !opts.includes(el.dataset.opt); });
+    $$('#purposeOpts .row2').forEach(r => { r.hidden = ![...r.children].some(c => !c.hidden); });
+    $('#purposeOpts').hidden = !opts.length;
+    if (opts.includes('storeM2') && state.storeFor !== k) {
+      $('#storeLbl').textContent = PP.storeLabel;
+      $('#storeM2').value = PP.storeDefault;
+      state.storeFor = k;
+    }
+  }
+
+  function optVals() {
+    const opts = ((P.PURPOSES[state.purpose] || {}).opts) || [];
+    const off = parseInt($('#officeN').value, 10);
+    const st = numVal('#storeM2');
+    return {
+      line: state.line,
+      bed: opts.includes('bed') ? state.bed : 'cama',
+      games: opts.includes('games') && $('#gamesChk').checked,
+      storeM2: opts.includes('storeM2') ? (isFinite(st) && st >= 0 ? st : null) : null,
+      officeN: opts.includes('officeN') && off > 0 ? Math.min(500, off) : null
+    };
+  }
+
+  const LINE_HINT = {
+    auto: 'Combina módulos habitáveis, containers marítimos e mini galpões conforme cada uso.',
+    CE: 'Módulos habitáveis CE: salas acopláveis e banheiros prontos. O almoxarifado segue em container marítimo.',
+    MT: 'Containers marítimos recondicionados de 10, 20 e 40 pés, inclusive banheiros e duchas.',
+    MGM: 'Mini galpões para salões, alojamentos e almoxarifados. Banheiros em módulos habitáveis CE.'
+  };
 
   function bindSeg(el, cb) {
     $$('button', el).forEach(x => { x.setAttribute('role', 'radio'); x.setAttribute('aria-checked', String(x.classList.contains('on'))); });
@@ -203,6 +237,10 @@
   }
   bindSeg($('#frontSeg'), v => { state.front = v; renderAreas(); window.PlanEditor.setFront(v); });
   bindSeg($('#modeSeg'), v => setMode(v));
+  bindSeg($('#lineSeg'), v => { state.line = v; $('#lineHint').textContent = LINE_HINT[v]; updatePreview(); });
+  bindSeg($('#bedSeg'), v => { state.bed = v; updatePreview(); });
+  ['#officeN', '#storeM2'].forEach(id => $(id).addEventListener('input', () => updatePreview()));
+  $('#gamesChk').addEventListener('change', () => updatePreview());
   bindSeg($('#scaleSeg'), v => {
     state.scaleBy = v;
     $('#widthField').hidden = v !== 'width';
@@ -253,9 +291,10 @@
     const box = $('#progPreview');
     if (!state.purpose) { box.hidden = true; return; }
     const w = workersVal(), avail = currentAvail();
-    const needs = P.program(state.purpose, w, { availM2: avail });
+    $('#officeN').placeholder = `auto (${Math.max(2, Math.ceil(w / 15))})`;
+    const needs = P.program(state.purpose, w, Object.assign({ availM2: avail }, optVals()));
     const total = needs.reduce((a, n) => a + n.count, 0), foot = needs.reduce((a, n) => a + n.footM2, 0);
-    $('#progList').innerHTML = needs.map(n => `<li><span class="sw" style="background:${n.color}"></span><span>${esc(n.use)}</span><b>${esc(P.sizesText(n.bySize))}</b></li>`).join('')
+    $('#progList').innerHTML = needs.map(n => `<li title="${esc(n.crit || '')}"><span class="sw" style="background:${n.color}"></span><span>${esc(n.use)}</span><b>${esc(P.modelsText(n.byModel))}</b></li>`).join('')
       + `<li class="tot"><span></span><span>Total</span><b>${total} módulo${total !== 1 ? 's' : ''}</b></li>`;
     let note = `Para ${plural(w, 'trabalhador', 'trabalhadores')}: projeção de ${fmt(foot)} m²`;
     if (avail > 0) note += ` sobre ${fmt(avail)} m² disponíveis (${fmt(foot / avail * 100)}%)`;
@@ -467,6 +506,7 @@
     if (!state.result) return;
     state.result = null; state.sel = -1;
     $('#report').hidden = true;
+    $('#modsGallery').hidden = true;
     setAttachAvailable(false);
   }
 
@@ -510,6 +550,9 @@
       $('#widthM').value = 48;
     }
     $('#workersN').value = 40;
+    state.line = 'auto'; setSeg($('#lineSeg'), 'auto'); $('#lineHint').textContent = LINE_HINT.auto;
+    $('#officeN').value = ''; $('#gamesChk').checked = false;
+    state.storeFor = null;
     setPurpose('canteiro');
     state.front = 'bottom'; setSeg($('#frontSeg'), 'bottom'); window.PlanEditor.setFront('bottom');
     $('#desc').value = 'Canteiro para obra de 18 meses, com escritório para a equipe de engenharia, almoxarifado, vestiário e refeitório. Precisamos manter área livre para caminhões e estacionamento.';
@@ -839,25 +882,52 @@
   }
 
   function ctrPrims(it, idx) {
-    const w = it.w, h = it.h, horiz = w >= h, sh = Math.min(w, h), lg = Math.max(w, h);
+    const w = it.w, h = it.h;
     const lot = state.result.lots[it.lot];
+    const ppm = state.result.pxPerM;
+    // eixo u = comprimento do modelo (L); eixo v = largura (módulos acoplados lado a lado + beiral)
+    const Lpx = (it.L || Math.max(w, h) / ppm) * ppm;
+    const alongX = Math.abs(w - Lpx) <= Math.abs(h - Lpx);
+    const U = alongX ? w : h, V = alongX ? h : w;
+    const cx = it.x + w / 2, cy = it.y + h / 2;
+    const doorLow = alongX ? lot.center.y < cy : lot.center.x < cx; // porta/beiral no lado voltado ao centro
+    const rect = (u, v, du, dv, o) => Object.assign({ t: 'rect' }, alongX ? { x: u, y: v, w: du, h: dv } : { x: v, y: u, w: dv, h: du }, o);
+    const seg = (u1, v1, u2, v2) => (alongX ? [u1, v1, u2, v2] : [v1, u1, v2, u2]);
+    const eav = V * (it.eaveFrac || 0);
+    const v0 = doorLow ? eav : 0, VB = V - eav;              // corpo do módulo (sem o beiral)
+    const n = Math.max(1, (it.codes || []).length);
+    const mw = it.line === 'MGM' ? VB : VB / n;                // largura de cada módulo
+    const base = Math.min(U, mw);
     const pr = [];
-    if (it.stacked) pr.push({ t: 'rect', x: sh * .16, y: -sh * .16, w, h, r: sh * .06, fill: shade((it.upper || it).color, -.25), op: .55 });
-    pr.push({ t: 'rect', x: 0, y: 0, w, h, r: sh * .06, fill: it.color, stroke: shade(it.color, -.3), sw: Math.max(.8, sh * .05) });
-    const n = Math.max(4, Math.round(lg / (sh * .26)));
-    const segs = [];
-    for (let k = 1; k < n; k++) { const t = lg * k / n; segs.push(horiz ? [t, sh * .14, t, sh * .86] : [sh * .14, t, sh * .86, t]); }
-    pr.push({ t: 'lines', segs, stroke: 'rgba(255,255,255,.3)', sw: Math.max(.5, sh * .03) });
-    const cx = it.x + w / 2, cy = it.y + h / 2, dw = sh * .62, dt = sh * .13, pos = lg * .12;
-    if (horiz) pr.push({ t: 'rect', x: pos, y: lot.center.y < cy ? 0 : h - dt, w: dw, h: dt, fill: '#fff', op: .92 });
-    else pr.push({ t: 'rect', x: lot.center.x < cx ? 0 : w - dt, y: pos, w: dt, h: dw, fill: '#fff', op: .92 });
-    const r = sh * .27;
-    pr.push({ t: 'circle', cx: w / 2, cy: h / 2, r, fill: '#fff' });
-    pr.push({ t: 'text', x: w / 2, y: h / 2, s: String(idx + 1), size: r * 1.1, fill: shade(it.color, -.45), weight: 900 });
+    if (it.stacked) pr.push(rect(base * .16, v0 - base * .16, U, VB, { r: base * .06, fill: shade((it.upper || it).color, -.25), op: .55 }));
+    if (eav) pr.push(rect(0, doorLow ? 0 : V - eav, U, eav, { r: 0, fill: it.color, op: .25 }));
+    pr.push(rect(0, v0, U, VB, { r: base * .06, fill: it.color, stroke: shade(it.color, -.3), sw: Math.max(.8, base * .04) }));
+    const segs = [], dark = [];
+    if (it.line === 'MGM') {
+      // cobertura em duas águas: cumeeira ao centro e um pórtico a cada vão (1,82 m)
+      dark.push(seg(0, v0 + VB / 2, U, v0 + VB / 2));
+      const vaos = Math.max(2, Math.round((it.L - 0.16) / 1.82));
+      for (let k = 1; k < vaos; k++) { const u = U * k / vaos; segs.push(seg(u, v0 + VB * .06, u, v0 + VB * .94)); }
+    } else {
+      for (let j = 0; j < n; j++) {
+        const a = v0 + j * mw, nn = Math.max(4, Math.round(U / (mw * .26)));
+        for (let k = 1; k < nn; k++) { const u = U * k / nn; segs.push(seg(u, a + mw * .14, u, a + mw * .86)); }
+        if (j > 0) dark.push(seg(0, a, U, a)); // divisa entre módulos acoplados
+      }
+    }
+    pr.push({ t: 'lines', segs, stroke: 'rgba(255,255,255,.3)', sw: Math.max(.5, base * .03) });
+    if (dark.length) pr.push({ t: 'lines', segs: dark, stroke: shade(it.color, -.4), sw: Math.max(.6, base * .035) });
+    // porta no lado voltado ao centro do terreno
+    const dw = Math.min(mw * .62, U * .3), dt = Math.max(mw * .1, base * .11);
+    pr.push(rect(U * .1, doorLow ? v0 : v0 + VB - dt, dw, dt, { fill: '#fff', op: .92 }));
+    const r = Math.min(base, 2.44 * ppm) * .27, mx = alongX ? w / 2 : (v0 + VB / 2), my = alongX ? (v0 + VB / 2) : h / 2;
+    pr.push({ t: 'circle', cx: mx, cy: my, r, fill: '#fff' });
+    pr.push({ t: 'text', x: mx, y: my, s: String(idx + 1), size: r * 1.1, fill: shade(it.color, -.45), weight: 900 });
     if (it.stacked) {
-      const bw = sh * .72, bh = sh * .42, bx = w - bw - sh * .06, by = sh * .06;
-      pr.push({ t: 'rect', x: bx, y: by, w: bw, h: bh, r: bh / 2, fill: '#2B2F33' });
-      pr.push({ t: 'text', x: bx + bw / 2, y: by + bh / 2, s: '2×', size: bh * .66, fill: '#fff', weight: 900 });
+      const bw = base * .72, bh = base * .42;
+      const b = rect(U - bw - base * .06, v0 + base * .06, bw, bh, { r: bh / 2, fill: '#2B2F33' });
+      pr.push(b);
+      pr.push({ t: 'text', x: b.x + b.w / 2, y: b.y + b.h / 2, s: '2×', size: Math.min(b.w, b.h) * .66, fill: '#fff', weight: 900 });
     }
     return pr;
   }
@@ -1168,7 +1238,8 @@
       purposeText: state.purpose === 'outro' ? $('#purposeOther').value.trim() : '',
       front: state.front,
       manual: upload ? state.manual.slice() : [],
-      desc: $('#desc').value.trim()
+      desc: $('#desc').value.trim(),
+      ...optVals()
     };
   }
 
@@ -1190,7 +1261,7 @@
       return;
     }
     if (res.noFit || !res.items.length) {
-      const minDim = `${fmt(P.SIZES['3'].L + 2 * res.setback, 1)} × ${fmt(P.MOD_W + 2 * res.setback, 1)} m`;
+      const minDim = `${fmt(3 + 2 * res.setback, 1)} × ${fmt(2.44 + 2 * res.setback, 1)} m`;
       toast(`Nenhum módulo cabe na área disponível. É preciso um espaço livre de pelo menos ${minDim}.`, 'err');
       return;
     }
@@ -1221,23 +1292,72 @@
     state.busy = false;
     fillPane4();
     fillReport();
+    fillModules();
     goStep(4, { render: true, animate: true });
     $('#report').hidden = false;
+    $('#modsGallery').hidden = false;
     setAttachAvailable(true);
     if (res.unplaced) toast(`Atenção: ${plural(res.unplaced, 'módulo não coube', 'módulos não couberam')} na área disponível.`, 'err');
   }
   $('#generateBtn').addEventListener('click', generate);
 
-  const legendSizes = l => P.sizesText(l.bySize);
+  const legendSizes = l => P.modelsText(l.byModel);
+
+  /* ---------- módulos escolhidos: representação visual com nome e especificações ---------- */
+  const CAT = window.MehtaCatalog;
+  const fmtM = v => fmt(v, 2);
+
+  function fillModules() {
+    const R = state.result;
+    const all = {};
+    R.needs.forEach(nd => Object.keys(nd.byModel).forEach(c => {
+      const e = all[c] || (all[c] = { code: c, count: 0, uses: [] });
+      e.count += nd.byModel[c];
+      if (!e.uses.includes(nd.use)) e.uses.push(nd.use);
+    }));
+    const lineOrder = ['MGM', 'CE', 'MSM', 'MT'];
+    const rows = Object.values(all).sort((a, b) =>
+      lineOrder.indexOf(CAT.MODELS[a.code].line) - lineOrder.indexOf(CAT.MODELS[b.code].line) || b.count - a.count);
+    const lines = [...new Set(rows.map(r => CAT.MODELS[r.code].line))];
+    $('#modsLines').innerHTML = lines.map(l => `<li><b>${esc(CAT.LINES[l].tag)}</b><span>${esc(CAT.LINES[l].name)}</span></li>`).join('');
+    const n = rows.reduce((a, r) => a + r.count, 0);
+    $('#modsSub').textContent = `${plural(rows.length, 'modelo-padrão', 'modelos-padrão')} e ${plural(n, 'módulo', 'módulos')} no programa, com medidas dos catálogos técnicos Mehta.`;
+    $('#modsGrid').innerHTML = rows.map(modCard).join('');
+  }
+
+  function modCard(e) {
+    const m = CAT.MODELS[e.code], L = CAT.LINES[m.line];
+    const kind = L.kind + (m.feet ? ` · ${m.feet}` : m.vaos ? ` · ${m.vaos} vãos` : '');
+    const specs = [
+      ['Dimensões (C × L × A)', `${fmtM(m.L)} × ${fmtM(m.W)} × ${fmtM(m.H)} m`],
+      [m.line === 'MGM' ? 'Altura interna (até a tesoura)' : 'Pé-direito interno', `${fmtM(m.hi)} m`],
+      ['Área interna', `≈ ${fmt(m.A, 1)} m²`]
+    ];
+    if (m.eave) specs.push(['Beiral', `${fmtM(m.eave)} m`]);
+    const fx = P.fxText(m.fx);
+    if (fx) specs.push(['Louças e chuveiros', fx]);
+    const role = m.role === 'end' ? 'Extremidade de conjunto acoplado' : m.role === 'mid' ? 'Módulo central de conjunto acoplado' : '';
+    return `<article class="mod-card">
+      <figure class="mod-img"><img src="${m.img}" alt="Modelo ${esc(m.name)}: ${esc(L.kind.toLowerCase())}" loading="lazy" decoding="async"><span class="mod-qty">${e.count}×</span></figure>
+      <div class="mod-body">
+        <span class="mod-line">${esc(L.tag)} · ${esc(kind)}</span>
+        <h4>${esc(m.name)}</h4>
+        <p class="mod-use"><b>No projeto:</b> ${esc(e.uses.join(', '))}${role ? ` · ${esc(role.toLowerCase())}` : ''}</p>
+        <p class="mod-desc">${esc(m.desc)}</p>
+        <dl class="mod-specs">${specs.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+        ${m.feats.length ? `<ul class="mod-feats">${m.feats.map(k => `<li>${esc(CAT.FEATS[k])}</li>`).join('')}</ul>` : ''}
+      </div>
+    </article>`;
+  }
 
   function fillPane4() {
     const R = state.result, o = state.opts;
     const label = o.purposeText || R.purposeLabel;
-    $('#resTitle').textContent = `${label} · ${plural(R.units, 'container', 'containers')}`;
-    $('#resSub').textContent = `Estrutura para ${plural(R.workers, 'trabalhador', 'trabalhadores')}, com módulos de ${R.sizeLabel} em disposição ${R.layoutName}` +
+    $('#resTitle').textContent = `${label} · ${plural(R.units, 'módulo', 'módulos')}`;
+    $('#resSub').textContent = `Estrutura para ${plural(R.workers, 'trabalhador', 'trabalhadores')}, com modelos-padrão Mehta (${R.linesLabel}) em disposição ${R.layoutName}` +
       (R.lots.length > 1 ? `, em ${R.lots.length} terrenos.` : '.');
     const stats = [
-      ['Containers', R.unplaced ? `${R.units} de ${R.requested}` : String(R.units), true],
+      ['Módulos', R.unplaced ? `${R.units} de ${R.requested}` : String(R.units), true],
       ['Trabalhadores', String(R.workers)],
       R.vector && R.builtM2 > 0.01 ? ['Terreno', `${fmt(R.terrainM2)} m²`] : ['Terrenos', String(R.lots.length)],
       [R.vector ? 'Disponível' : 'Área útil', `${fmt(R.areaM2)} m²`],
@@ -1252,7 +1372,7 @@
       const uses = [...new Set(R.unplacedUses)].join(', ');
       state.baseAlerts.push(`${plural(R.unplaced, 'módulo não coube', 'módulos não couberam')} na área disponível (${uses}). Considere ampliar a área, remover edificações ou dividir o atendimento em turnos.`);
     }
-    if (R.noTwelve) state.baseAlerts.push('O terreno não comporta módulos de 12 m: o programa foi montado com módulos de 6 m e 3 m.');
+    if (R.downsized) state.baseAlerts.push('Alguns modelos maiores não cabem na área disponível e foram trocados por versões menores do catálogo.');
     else if (!R.stackedCount && !R.unplaced && R.footM2 > R.areaM2 * 0.6) state.baseAlerts.push('A área disponível é justa para o programa: confira acessos e circulação antes de fechar o projeto.');
   }
 
@@ -1295,10 +1415,11 @@
     s += ` em disposição ${R.layoutName}, com ocupação de ${fmt(R.occupancy * 100)}% e cerca de ${fmt(R.freeM2)} m² livres.`;
     $('#repSummary').textContent = s;
 
-    $('#repSizingSub').textContent = `Programa calculado para ${plural(R.workers, 'trabalhador', 'trabalhadores')}, considerando a finalidade, a área disponível e os módulos que cabem no terreno (${R.fit.map(k => P.SIZES[k].label).join(', ')}).`;
+    $('#repSizingSub').textContent = `Programa calculado para ${plural(R.workers, 'trabalhador', 'trabalhadores')} com as premissas Mehta (escritório 6 m²/pessoa, refeitório 1 m²/pessoa, vestiário 1,5 − N/1000 m² por trabalhador, vasos 1 a cada 20 e chuveiros, mictórios e lavatórios 1 a cada 10) e com os modelos-padrão que cabem no terreno.`;
+    if (R.storeMT) $('#repSizingSub').textContent += ' A linha CE não tem modelo de almoxarifado: ele foi previsto em container marítimo (linha MT).';
     $('#repSizing').innerHTML = R.needs.map(nd => {
       const miss = R.unplacedUses.filter(u => u === nd.use).length;
-      return `<li><span class="sw" style="background:${nd.color}"></span><strong>${esc(nd.use)}</strong><span class="mods">${esc(P.sizesText(nd.bySize))}</span>` +
+      return `<li><span class="sw" style="background:${nd.color}"></span><strong>${esc(nd.use)}</strong><span class="mods">${esc(P.modelsText(nd.byModel))}${nd.coupled ? ` <em>(${plural(nd.coupled, 'conjunto acoplado', 'conjuntos acoplados')})</em>` : ''}</span>` +
         `<small>${esc(nd.crit || '')}${miss ? ` <span class="warn">· ${plural(miss, 'módulo não coube', 'módulos não couberam')}</span>` : ''}</small></li>`;
     }).join('');
 
@@ -1413,7 +1534,7 @@
     g.fillStyle = '#2B2F33'; g.font = `900 ${band * .16}px Mulish, Arial, sans-serif`;
     g.fillText('PROPOSTA DE DISTRIBUIÇÃO DE CONTAINERS', tx, H + band * .45);
     g.fillStyle = '#6B7076'; g.font = `600 ${band * .125}px Mulish, Arial, sans-serif`;
-    const line2 = `${label} · ${plural(R.workers, 'trabalhador', 'trabalhadores')} · ${plural(R.units, 'container', 'containers')} (${R.sizeLabel}) · ocupação de ${fmt(R.occupancy * 100)}%`;
+    const line2 = `${label} · ${plural(R.workers, 'trabalhador', 'trabalhadores')} · ${plural(R.units, 'módulo', 'módulos')} (${R.linesLabel}) · ocupação de ${fmt(R.occupancy * 100)}%`;
     g.fillText(line2, tx, H + band * .7);
     const leftEnd = tx + Math.max(g.measureText(line2).width, (g.font = `900 ${band * .16}px Mulish, Arial, sans-serif`, g.measureText('PROPOSTA DE DISTRIBUIÇÃO DE CONTAINERS').width));
     g.font = `600 ${band * .11}px Mulish, Arial, sans-serif`;
@@ -1450,7 +1571,7 @@
   function summaryLine() {
     const R = state.result, o = state.opts;
     if (!R) return '';
-    return `${o.purposeText || R.purposeLabel} · ${plural(R.workers, 'trabalhador', 'trabalhadores')} · ${plural(R.units, 'container', 'containers')}`;
+    return `${o.purposeText || R.purposeLabel} · ${plural(R.workers, 'trabalhador', 'trabalhadores')} · ${plural(R.units, 'módulo', 'módulos')}`;
   }
 
   $('#quoteBtn').addEventListener('click', () => {
@@ -1460,8 +1581,8 @@
       'Olá! Gerei uma proposta no simulador de layout:',
       `• Finalidade: ${o.purposeText || R.purposeLabel}`,
       `• Trabalhadores: ${R.workers}`,
-      `• ${plural(R.units, 'container', 'containers')} (${R.sizeLabel}) em disposição ${R.layoutName}`,
-      ...R.legend.map(l => `   – ${l.name}: ${P.sizesText(l.bySize)}`),
+      `• ${plural(R.units, 'módulo', 'módulos')} (${R.linesLabel}) em disposição ${R.layoutName}`,
+      ...R.legend.map(l => `   – ${l.name}: ${P.modelsText(l.byModel)}`),
       R.vector
         ? `• Terreno de ${fmt(R.terrainM2)} m²${R.builtM2 > 0.01 ? ` (${fmt(R.builtM2)} m² edificados)` : ''} · disponível ${fmt(R.areaM2)} m² · ocupação ${fmt(R.occupancy * 100)}%`
         : `• Área útil estimada: ${fmt(R.areaM2)} m² · ocupação ${fmt(R.occupancy * 100)}%`

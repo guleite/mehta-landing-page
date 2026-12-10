@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Mulish:wght@300;400;500;600;700;800;900&family=Roboto+Slab:wght@300;400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=12">
+  <link rel="stylesheet" href="css/style.css?v=16">
 </head>
 <body>
 
@@ -413,6 +413,40 @@
               <small class="hint" id="workersHint">Pessoas que utilizarão a estrutura ao mesmo tempo.</small>
             </div>
 
+            <div class="field">
+              <span class="label" id="lineLbl">Linha de módulos</span>
+              <div class="seg seg-wrap" id="lineSeg" role="radiogroup" aria-labelledby="lineLbl">
+                <button type="button" data-v="auto" class="on">Automático</button>
+                <button type="button" data-v="CE">Habitáveis CE</button>
+                <button type="button" data-v="MT">Marítimos MT</button>
+                <button type="button" data-v="MGM">Mini galpões</button>
+              </div>
+              <small class="hint" id="lineHint">Combina módulos habitáveis, containers marítimos e mini galpões conforme cada uso.</small>
+            </div>
+
+            <div class="opts" id="purposeOpts" hidden>
+              <div class="field" data-opt="bed" hidden>
+                <span class="label" id="bedLbl">Dormitório com</span>
+                <div class="seg" id="bedSeg" role="radiogroup" aria-labelledby="bedLbl">
+                  <button type="button" data-v="cama" class="on">Camas · 3,5 m²/pessoa</button>
+                  <button type="button" data-v="beliche">Beliches · 4,5 m²/beliche</button>
+                </div>
+              </div>
+              <div class="row2">
+                <div class="field" data-opt="officeN" hidden>
+                  <label for="officeN">Pessoas no escritório</label>
+                  <input type="number" class="input" id="officeN" min="1" max="500" placeholder="auto" inputmode="numeric">
+                  <small class="hint">6 m² por pessoa</small>
+                </div>
+                <div class="field" data-opt="storeM2" hidden>
+                  <label for="storeM2" id="storeLbl">Almoxarifado</label>
+                  <div class="input-unit"><input type="number" class="input" id="storeM2" min="0" max="5000" step="1" value="15" inputmode="decimal"><span>m²</span></div>
+                  <small class="hint">Sem mínimo: conforme a demanda</small>
+                </div>
+              </div>
+              <label class="check" data-opt="games" hidden><input type="checkbox" id="gamesChk"><span class="box"><svg class="ic"><use href="#i-check"/></svg></span><span>Incluir área de jogos / vivência <em>(2 m² por pessoa)</em></span></label>
+            </div>
+
             <div class="prog-preview" id="progPreview" hidden>
               <span class="label">Estrutura dimensionada</span>
               <ul class="prog-list" id="progList"></ul>
@@ -539,6 +573,20 @@
         </div>
       </div>
     </div>
+
+    <!-- MÓDULOS ESCOLHIDOS -->
+    <section class="mods" id="modsGallery" hidden aria-labelledby="modsTitle">
+      <div class="mods-head">
+        <div>
+          <span class="eyebrow">Módulos da proposta</span>
+          <h3 id="modsTitle">Esta é uma representação visual dos módulos escolhidos</h3>
+          <p id="modsSub">Modelos-padrão Mehta selecionados para o seu projeto, com medidas dos catálogos técnicos.</p>
+        </div>
+        <ul class="mods-lines" id="modsLines"></ul>
+      </div>
+      <div class="mods-grid" id="modsGrid"></div>
+      <p class="mods-note"><svg class="ic"><use href="#i-info"/></svg><span>Imagens ilustrativas dos modelos-padrão. Cores, acabamentos e posição de portas e janelas podem variar conforme o projeto.</span></p>
+    </section>
 
     <!-- RELATÓRIO -->
     <div class="report" id="report" hidden>
@@ -710,9 +758,10 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="js/geometry.js?v=12"></script>
-<script src="js/planner.js?v=12"></script>
-<script src="js/editor.js?v=12"></script>
-<script src="js/app.js?v=12"></script>
+<script src="js/geometry.js?v=16"></script>
+<script src="js/catalog.js?v=16"></script>
+<script src="js/planner.js?v=16"></script>
+<script src="js/editor.js?v=16"></script>
+<script src="js/app.js?v=16"></script>
 </body>
 </html>
