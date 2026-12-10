@@ -201,24 +201,36 @@
       : sel.length > 1 ? 'Pessoas que utilizarão a estrutura ao mesmo tempo, considerando todas as finalidades selecionadas.' : DEF_HINT;
     $('#purposeCount').textContent = sel.length > 1 ? `${sel.length} selecionadas` : '';
     $('#selectAllPurposes').textContent = sel.length === ORDER.length ? 'Limpar seleção' : 'Selecionar todas';
+    // só depósito: a quantidade é a área dos materiais (m²), não pessoas
+    $('#workersField').hidden = storeOnly();
     showOpts();
     updatePreview();
   }
+  const storeOnly = () => state.purposes.length === 1 && state.purposes[0] === 'deposito';
+  const qtyText = R => (R.storeOnly ? `${fmt(R.storeM2)} m² de armazenagem` : plural(R.workers, 'pessoa', 'pessoas'));
 
   // campos extras das finalidades selecionadas (tipo de cama, almoxarifado, equipe do escritório, área de jogos)
   const selOpts = () => [...new Set(state.purposes.flatMap(k => P.PURPOSES[k].opts || []))];
   function showOpts() {
     const opts = selOpts();
     $$('#purposeOpts [data-opt]').forEach(el => { el.hidden = !opts.includes(el.dataset.opt); });
-    $$('#purposeOpts .row2').forEach(r => { r.hidden = ![...r.children].some(c => !c.hidden); });
+    $$('#purposeOpts .row2').forEach(r => {
+      const vis = [...r.children].filter(c => !c.hidden).length;
+      r.hidden = !vis;
+      r.classList.toggle('one', vis === 1);
+    });
     $('#purposeOpts').hidden = !opts.length;
     const stores = state.purposes.filter(k => (P.PURPOSES[k].opts || []).includes('storeM2'));
     const sig = stores.join(',');
     if (stores.length && state.storeFor !== sig) {
       $('#storeLbl').textContent = stores.length > 1 ? 'Almoxarifado / depósito' : P.PURPOSES[stores[0]].storeLabel;
-      $('#storeM2').value = Math.max(...stores.map(k => P.PURPOSES[k].storeDefault));
+      // valor padrão só enquanto a pessoa não digitou a própria área
+      if (!state.storeTouched) $('#storeM2').value = Math.max(...stores.map(k => P.PURPOSES[k].storeDefault));
       state.storeFor = sig;
     }
+    $('#storeHint').textContent = stores.includes('deposito')
+      ? 'Tamanho necessário para os materiais, em m² (sem mínimo)'
+      : 'Sem mínimo: conforme a demanda';
   }
 
   function optVals() {
@@ -258,6 +270,7 @@
   bindSeg($('#lineSeg'), v => { state.line = v; $('#lineHint').textContent = LINE_HINT[v]; updatePreview(); });
   bindSeg($('#bedSeg'), v => { state.bed = v; updatePreview(); });
   ['#officeN', '#storeM2'].forEach(id => $(id).addEventListener('input', () => updatePreview()));
+  $('#storeM2').addEventListener('input', () => { state.storeTouched = true; });
   $('#gamesChk').addEventListener('change', () => updatePreview());
   bindSeg($('#scaleSeg'), v => {
     state.scaleBy = v;
@@ -312,7 +325,8 @@
     const total = needs.reduce((a, n) => a + n.count, 0), foot = needs.reduce((a, n) => a + n.footM2, 0);
     $('#progList').innerHTML = needs.map(n => `<li title="${esc(n.crit || '')}"><span class="sw" style="background:${n.color}"></span><span>${esc(n.use)}</span><b>${esc(P.modelsText(n.byModel))}</b></li>`).join('')
       + `<li class="tot"><span></span><span>Total</span><b>${total} módulo${total !== 1 ? 's' : ''}</b></li>`;
-    let note = `Para ${plural(w, 'trabalhador', 'trabalhadores')}: projeção de ${fmt(foot)} m²`;
+    const st = numVal('#storeM2');
+    let note = `Para ${storeOnly() ? `${fmt(isFinite(st) ? st : 0)} m² de armazenagem` : plural(w, 'pessoa', 'pessoas')}: projeção de ${fmt(foot)} m²`;
     if (avail > 0) note += ` sobre ${fmt(avail)} m² disponíveis (${fmt(foot / avail * 100)}%)`;
     note += '. Tamanhos e posições finais dependem do espaço livre do terreno.';
     if (avail > 0 && foot > avail * 0.6) note += ' A área é justa: alguns módulos podem ir para o 2º nível.';
@@ -568,7 +582,7 @@
     $('#workersN').value = 40;
     state.line = 'auto'; setSeg($('#lineSeg'), 'auto'); $('#lineHint').textContent = LINE_HINT.auto;
     $('#officeN').value = ''; $('#gamesChk').checked = false;
-    state.storeFor = null;
+    state.storeFor = null; state.storeTouched = false;
     setPurposes(['canteiro']);
     state.front = 'bottom'; setSeg($('#frontSeg'), 'bottom'); window.PlanEditor.setFront('bottom');
     $('#desc').value = 'Canteiro para obra de 18 meses, com escritório para a equipe de engenharia, almoxarifado, vestiário e refeitório. Precisamos manter área livre para caminhões e estacionamento.';
@@ -1219,7 +1233,7 @@
       h.textContent = state.drawing ? 'Clique e arraste sobre a planta para marcar cada terreno.' : (state.scaleBy === 'area' ? 'Em laranja: áreas livres identificadas. A área total informada calibra a escala.' : 'Em laranja: áreas livres identificadas. A cota indica a largura usada como escala.');
     } else if (state.step === 2) {
       t.textContent = drawing ? 'Planta desenhada' : 'Planta enviada · áreas detectadas';
-      h.textContent = 'Informe a finalidade e a quantidade de trabalhadores para gerar a distribuição.';
+      h.textContent = 'Informe a finalidade e a quantidade de pessoas para gerar a distribuição.';
     } else if (state.step === 3) {
       t.textContent = 'Analisando a planta…';
       h.textContent = 'Identificando limites, obstáculos e área útil.';
@@ -1285,7 +1299,7 @@
     state.busy = true;
     goStep(3, { scroll: true });
     $('#pPurpose').textContent = res.purposeLabel;
-    $('#pWorkers').textContent = plural(o.workers, 'trabalhador', 'trabalhadores');
+    $('#pWorkers').textContent = qtyText(res);
 
     stage.classList.add('scanning');
     const items = $$('#progressList li');
@@ -1370,11 +1384,11 @@
     const R = state.result;
     const label = R.purposeShort;
     $('#resTitle').textContent = `${label} · ${plural(R.units, 'módulo', 'módulos')}`;
-    $('#resSub').textContent = `Estrutura para ${plural(R.workers, 'trabalhador', 'trabalhadores')}, com modelos-padrão Mehta (${R.linesLabel}) em disposição ${R.layoutName}` +
+    $('#resSub').textContent = `Estrutura para ${qtyText(R)}, com modelos-padrão Mehta (${R.linesLabel}) em disposição ${R.layoutName}` +
       (R.lots.length > 1 ? `, em ${R.lots.length} terrenos.` : '.');
     const stats = [
       ['Módulos', R.unplaced ? `${R.units} de ${R.requested}` : String(R.units), true],
-      ['Trabalhadores', String(R.workers)],
+      R.storeOnly ? ['Armazenagem', `${fmt(R.storeM2)} m²`] : ['Pessoas', String(R.workers)],
       R.vector && R.builtM2 > 0.01 ? ['Terreno', `${fmt(R.terrainM2)} m²`] : ['Terrenos', String(R.lots.length)],
       [R.vector ? 'Disponível' : 'Área útil', `${fmt(R.areaM2)} m²`],
       ['Ocupação', `${fmt(R.occupancy * 100)}%`],
@@ -1426,12 +1440,14 @@
       const cal = o.areaM2 ? `escala calibrada pela área total de ${fmt(o.areaM2)} m²` : `escala calibrada por ${fmt(o.widthM, o.widthM % 1 ? 1 : 0)} m de largura`;
       s = `Analisamos a planta enviada e ${src}, com área útil estimada de ${fmt(R.areaM2)} m² (${cal})${nL > 1 ? ` em ${nL} terrenos` : ''}.`;
     }
-    s += ` Para ${plural(R.workers, 'trabalhador', 'trabalhadores')} em uso como ${label.toLowerCase()}, o programa soma ${plural(R.requested, 'módulo', 'módulos')}`;
+    s += ` Para ${qtyText(R)} em uso como ${label.toLowerCase()}, o programa soma ${plural(R.requested, 'módulo', 'módulos')}`;
     s += R.unplaced ? `, dos quais ${R.units} foram implantados` : `, implantados`;
     s += ` em disposição ${R.layoutName}, com ocupação de ${fmt(R.occupancy * 100)}% e cerca de ${fmt(R.freeM2)} m² livres.`;
     $('#repSummary').textContent = s;
 
-    $('#repSizingSub').textContent = `Programa calculado para ${plural(R.workers, 'trabalhador', 'trabalhadores')} com as premissas Mehta (escritório 6 m²/pessoa, refeitório 1 m²/pessoa, vestiário 1,5 − N/1000 m² por trabalhador, vasos 1 a cada 20 e chuveiros, mictórios e lavatórios 1 a cada 10) e com os modelos-padrão que cabem no terreno.`;
+    $('#repSizingSub').textContent = R.storeOnly
+      ? `Programa calculado para ${fmt(R.storeM2)} m² de armazenagem, área informada conforme a quantidade de materiais (não há mínimo), com controle e banheiro de apoio, usando os modelos-padrão que cabem no terreno.`
+      : `Programa calculado para ${plural(R.workers, 'pessoa', 'pessoas')} com as premissas Mehta (escritório 6 m²/pessoa, refeitório 1 m²/pessoa, vestiário 1,5 − N/1000 m² por pessoa, vasos 1 a cada 20 e chuveiros, mictórios e lavatórios 1 a cada 10) e com os modelos-padrão que cabem no terreno.`;
     if (R.storeMT) $('#repSizingSub').textContent += ' A linha CE não tem modelo de almoxarifado: ele foi previsto em container marítimo (linha MT).';
     $('#repSizing').innerHTML = R.needs.map(nd => {
       const miss = R.unplacedUses.filter(u => u === nd.use).length;
@@ -1454,7 +1470,7 @@
 
     const kv = [
       ['Finalidade', label],
-      ['Trabalhadores', String(R.workers)],
+      R.storeOnly ? ['Armazenagem', `${fmt(R.storeM2)} m²`] : ['Pessoas', String(R.workers)],
       ['Disposição', R.layoutName]
     ];
     if (R.vector) {
@@ -1550,7 +1566,7 @@
     g.fillStyle = '#2B2F33'; g.font = `900 ${band * .16}px Mulish, Arial, sans-serif`;
     g.fillText('PROPOSTA DE DISTRIBUIÇÃO DE CONTAINERS', tx, H + band * .45);
     g.fillStyle = '#6B7076'; g.font = `600 ${band * .125}px Mulish, Arial, sans-serif`;
-    const line2 = `${label} · ${plural(R.workers, 'trabalhador', 'trabalhadores')} · ${plural(R.units, 'módulo', 'módulos')} (${R.linesLabel}) · ocupação de ${fmt(R.occupancy * 100)}%`;
+    const line2 = `${label} · ${qtyText(R)} ·${plural(R.units, 'módulo', 'módulos')} (${R.linesLabel}) · ocupação de ${fmt(R.occupancy * 100)}%`;
     g.fillText(line2, tx, H + band * .7);
     const leftEnd = tx + Math.max(g.measureText(line2).width, (g.font = `900 ${band * .16}px Mulish, Arial, sans-serif`, g.measureText('PROPOSTA DE DISTRIBUIÇÃO DE CONTAINERS').width));
     g.font = `600 ${band * .11}px Mulish, Arial, sans-serif`;
@@ -1587,7 +1603,7 @@
   function summaryLine() {
     const R = state.result, o = state.opts;
     if (!R) return '';
-    return `${R.purposeShort} ·${plural(R.workers, 'trabalhador', 'trabalhadores')} · ${plural(R.units, 'módulo', 'módulos')}`;
+    return `${R.purposeShort} · ${qtyText(R)} · ${plural(R.units, 'módulo', 'módulos')}`;
   }
 
   $('#quoteBtn').addEventListener('click', () => {
@@ -1596,7 +1612,7 @@
     const lines = [
       'Olá! Gerei uma proposta no simulador de layout:',
       `• Finalidade: ${R.purposeLabel}`,
-      `• Trabalhadores: ${R.workers}`,
+      R.storeOnly ? `• Armazenagem: ${fmt(R.storeM2)} m²` : `• Pessoas: ${R.workers}`,
       `• ${plural(R.units, 'módulo', 'módulos')} (${R.linesLabel}) em disposição ${R.layoutName}`,
       ...R.legend.map(l => `   – ${l.name}: ${P.modelsText(l.byModel)}`),
       R.vector
