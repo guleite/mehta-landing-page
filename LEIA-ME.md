@@ -46,7 +46,7 @@ Landing page de apresentação para a Mehta Construções Industrializadas. O us
 
 ### 2. Seu projeto: finalidade e trabalhadores
 
-O usuário escolhe a finalidade, informa a **quantidade de trabalhadores** e a **linha de módulos** (automática, habitáveis CE, marítimos MT ou mini galpões MGM). Conforme a finalidade, aparecem campos extras: tipo de cama (alojamento), área de almoxarifado ou armazenagem, pessoas no escritório de obra e área de jogos.
+O usuário escolhe **uma ou mais finalidades** (há o atalho *Selecionar todas*), informa a **quantidade de trabalhadores** (botões de 1 em 1 ou digitando) e a **linha de módulos** (automática, habitáveis CE, marítimos MT ou mini galpões MGM). Conforme a finalidade, aparecem campos extras: tipo de cama (alojamento), área de almoxarifado ou armazenagem, pessoas no escritório de obra e área de jogos.
 
 **Premissas aplicadas (mapeamento Mehta):**
 
@@ -69,6 +69,8 @@ O usuário escolhe a finalidade, informa a **quantidade de trabalhadores** e a *
 - Sanitários: a combinação de menor área que atende vasos, mictórios, lavatórios e chuveiros, a partir das louças de cada modelo (CE 604, CE 605, CE 606, CE 304…; ou MT 604.2, MT 605.2, MT 606…). Mini sanitários CE 180 só para equipes pequenas.
 - Almoxarifado e depósito em container marítimo (MT 601.1, MT 1200, MT 301…) ou em mini galpão.
 - Portaria em CE 303.1 e ambulatório em CE 603 (escritórios com banheiro).
+
+Com várias finalidades, os programas são somados e as estruturas comuns (sanitários, vestiário, refeitório, escritório, almoxarifado e área de jogos) entram uma vez só, com a maior exigência. A quantidade de trabalhadores vale para todas as finalidades selecionadas; a implantação segue a primeira finalidade da lista.
 
 Uma prévia do programa, com os modelos e quantidades, aparece em tempo real no formulário.
 

@@ -18,7 +18,7 @@
   const state = {
     step: 1, src: null, dataURL: '', W: 0, H: 0, u: 1, an: null, isSample: false,
     mode: 'draw', upl: null, vec: null, scaleBy: 'width', edHint: '',
-    manual: [], drawing: false, front: 'bottom', purpose: null, line: 'auto', bed: 'cama', storeFor: null,
+    manual: [], drawing: false, front: 'bottom', purposes: [], line: 'auto', bed: 'cama', storeFor: null,
     result: null, opts: null, sel: -1, baseAlerts: [], busy: false
   };
   const plural = (n, s, p) => `${fmt(n)} ${n === 1 ? s : (p || s + 's')}`;
@@ -166,45 +166,63 @@
   /* =====================================================================
      Formulário do simulador
      ===================================================================== */
-  const ORDER = ['canteiro', 'escritorio', 'alojamento', 'deposito', 'refeitorio', 'vestiario', 'comercial', 'eventos', 'sala', 'saude', 'outro'];
+  // finalidades: seleção múltipla (uma, várias ou todas)
+  const ORDER = P.PURPOSE_ORDER;
+  const DEF_HINT = 'Pessoas que utilizarão a estrutura ao mesmo tempo.';
   const chipsEl = $('#purposeChips');
   ORDER.forEach(k => {
     const p = P.PURPOSES[k];
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'chip'; b.dataset.v = k;
-    b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', 'false');
-    b.innerHTML = `<svg class="ic"><use href="#${p.icon}"/></svg><span>${esc(p.label)}</span>`;
+    b.setAttribute('role', 'checkbox'); b.setAttribute('aria-checked', 'false');
+    b.innerHTML = `<svg class="ic"><use href="#${p.icon}"/></svg><span>${esc(p.label)}</span><i class="chip-check" aria-hidden="true"><svg class="ic"><use href="#i-check"/></svg></i>`;
     chipsEl.appendChild(b);
   });
   chipsEl.addEventListener('click', e => {
     const b = e.target.closest('.chip');
-    if (b) setPurpose(b.dataset.v, true);
+    if (b) togglePurpose(b.dataset.v);
   });
-  function setPurpose(k, focusOther) {
-    state.purpose = k;
-    $$('.chip', chipsEl).forEach(c => c.setAttribute('aria-checked', String(c.dataset.v === k)));
-    $('#purposeOther').hidden = k !== 'outro';
-    if (k === 'outro' && focusOther) $('#purposeOther').focus();
-    $('#workersHint').textContent = P.PURPOSES[k].hint || 'Pessoas que utilizarão a estrutura ao mesmo tempo.';
-    showOpts(k);
+  $('#selectAllPurposes').addEventListener('click', () => {
+    setPurposes(state.purposes.length === ORDER.length ? [] : ORDER.slice());
+  });
+
+  function togglePurpose(k) {
+    const on = !state.purposes.includes(k);
+    setPurposes(on ? state.purposes.concat(k) : state.purposes.filter(x => x !== k));
+    if (on && k === 'outro') $('#purposeOther').focus();
+  }
+  function setPurposes(list) {
+    state.purposes = ORDER.filter(k => list.includes(k));
+    const sel = state.purposes;
+    $$('.chip', chipsEl).forEach(c => c.setAttribute('aria-checked', String(sel.includes(c.dataset.v))));
+    $('#purposeOther').hidden = !sel.includes('outro');
+    $('#workersHint').textContent = sel.length === 1
+      ? (P.PURPOSES[sel[0]].hint || DEF_HINT)
+      : sel.length > 1 ? 'Pessoas que utilizarão a estrutura ao mesmo tempo, considerando todas as finalidades selecionadas.' : DEF_HINT;
+    $('#purposeCount').textContent = sel.length > 1 ? `${sel.length} selecionadas` : '';
+    $('#selectAllPurposes').textContent = sel.length === ORDER.length ? 'Limpar seleção' : 'Selecionar todas';
+    showOpts();
     updatePreview();
   }
 
-  // campos extras de cada finalidade (tipo de cama, almoxarifado, equipe do escritório, área de jogos)
-  function showOpts(k) {
-    const PP = P.PURPOSES[k], opts = (PP && PP.opts) || [];
+  // campos extras das finalidades selecionadas (tipo de cama, almoxarifado, equipe do escritório, área de jogos)
+  const selOpts = () => [...new Set(state.purposes.flatMap(k => P.PURPOSES[k].opts || []))];
+  function showOpts() {
+    const opts = selOpts();
     $$('#purposeOpts [data-opt]').forEach(el => { el.hidden = !opts.includes(el.dataset.opt); });
     $$('#purposeOpts .row2').forEach(r => { r.hidden = ![...r.children].some(c => !c.hidden); });
     $('#purposeOpts').hidden = !opts.length;
-    if (opts.includes('storeM2') && state.storeFor !== k) {
-      $('#storeLbl').textContent = PP.storeLabel;
-      $('#storeM2').value = PP.storeDefault;
-      state.storeFor = k;
+    const stores = state.purposes.filter(k => (P.PURPOSES[k].opts || []).includes('storeM2'));
+    const sig = stores.join(',');
+    if (stores.length && state.storeFor !== sig) {
+      $('#storeLbl').textContent = stores.length > 1 ? 'Almoxarifado / depósito' : P.PURPOSES[stores[0]].storeLabel;
+      $('#storeM2').value = Math.max(...stores.map(k => P.PURPOSES[k].storeDefault));
+      state.storeFor = sig;
     }
   }
 
   function optVals() {
-    const opts = ((P.PURPOSES[state.purpose] || {}).opts) || [];
+    const opts = selOpts();
     const off = parseInt($('#officeN').value, 10);
     const st = numVal('#storeM2');
     return {
@@ -254,9 +272,7 @@
   $$('[data-step-for]').forEach(b => b.addEventListener('click', () => {
     const inp = document.getElementById(b.dataset.stepFor);
     const cur = +inp.value || 0, d = +b.dataset.d;
-    // passos de 5, mas sem pular os valores pequenos
-    const next = cur + d < 1 ? 1 : (cur < 5 && d > 0 ? 5 : (cur <= 5 && d < 0 ? Math.max(1, cur - 1) : cur + d));
-    inp.value = clampInt(next, +inp.min, +inp.max);
+    inp.value = clampInt(cur + d, +inp.min, +inp.max); // de 1 em 1
     updatePreview();
   }));
   $('#workersN').addEventListener('change', e => { e.target.value = clampInt(e.target.value, 1, 2000); updatePreview(); });
@@ -289,10 +305,10 @@
 
   function updatePreview() {
     const box = $('#progPreview');
-    if (!state.purpose) { box.hidden = true; return; }
+    if (!state.purposes.length) { box.hidden = true; return; }
     const w = workersVal(), avail = currentAvail();
     $('#officeN').placeholder = `auto (${Math.max(2, Math.ceil(w / 15))})`;
-    const needs = P.program(state.purpose, w, Object.assign({ availM2: avail }, optVals()));
+    const needs = P.program(state.purposes, w, Object.assign({ availM2: avail }, optVals()));
     const total = needs.reduce((a, n) => a + n.count, 0), foot = needs.reduce((a, n) => a + n.footM2, 0);
     $('#progList').innerHTML = needs.map(n => `<li title="${esc(n.crit || '')}"><span class="sw" style="background:${n.color}"></span><span>${esc(n.use)}</span><b>${esc(P.modelsText(n.byModel))}</b></li>`).join('')
       + `<li class="tot"><span></span><span>Total</span><b>${total} módulo${total !== 1 ? 's' : ''}</b></li>`;
@@ -553,7 +569,7 @@
     state.line = 'auto'; setSeg($('#lineSeg'), 'auto'); $('#lineHint').textContent = LINE_HINT.auto;
     $('#officeN').value = ''; $('#gamesChk').checked = false;
     state.storeFor = null;
-    setPurpose('canteiro');
+    setPurposes(['canteiro']);
     state.front = 'bottom'; setSeg($('#frontSeg'), 'bottom'); window.PlanEditor.setFront('bottom');
     $('#desc').value = 'Canteiro para obra de 18 meses, com escritório para a equipe de engenharia, almoxarifado, vestiário e refeitório. Precisamos manter área livre para caminhões e estacionamento.';
     $('#descCount').textContent = $('#desc').value.length;
@@ -1223,8 +1239,8 @@
       goStep(1);
       return null;
     }
-    if (!state.purpose) {
-      toast('Selecione a finalidade dos containers.', 'err');
+    if (!state.purposes.length) {
+      toast('Selecione pelo menos uma finalidade.', 'err');
       chipsEl.classList.remove('shake'); void chipsEl.offsetWidth; chipsEl.classList.add('shake');
       return null;
     }
@@ -1234,8 +1250,8 @@
       workers,
       widthM: upload && state.scaleBy === 'width' ? widthVal() : null,
       areaM2: upload && state.scaleBy === 'area' ? areaVal() : null,
-      purpose: state.purpose,
-      purposeText: state.purpose === 'outro' ? $('#purposeOther').value.trim() : '',
+      purposes: state.purposes.slice(),
+      purposeText: state.purposes.includes('outro') ? $('#purposeOther').value.trim() : '',
       front: state.front,
       manual: upload ? state.manual.slice() : [],
       desc: $('#desc').value.trim(),
@@ -1268,7 +1284,7 @@
 
     state.busy = true;
     goStep(3, { scroll: true });
-    $('#pPurpose').textContent = o.purposeText || P.PURPOSES[o.purpose].label;
+    $('#pPurpose').textContent = res.purposeLabel;
     $('#pWorkers').textContent = plural(o.workers, 'trabalhador', 'trabalhadores');
 
     stage.classList.add('scanning');
@@ -1351,8 +1367,8 @@
   }
 
   function fillPane4() {
-    const R = state.result, o = state.opts;
-    const label = o.purposeText || R.purposeLabel;
+    const R = state.result;
+    const label = R.purposeShort;
     $('#resTitle').textContent = `${label} · ${plural(R.units, 'módulo', 'módulos')}`;
     $('#resSub').textContent = `Estrutura para ${plural(R.workers, 'trabalhador', 'trabalhadores')}, com modelos-padrão Mehta (${R.linesLabel}) em disposição ${R.layoutName}` +
       (R.lots.length > 1 ? `, em ${R.lots.length} terrenos.` : '.');
@@ -1381,7 +1397,7 @@
     const notes = [];
     if (/estacion|vaga|carro|veicul|caminh/.test(t)) notes.push(`Você mencionou veículos/estacionamento: a área livre de aproximadamente ${fmt(R.freeM2)} m² pode receber vagas e manobra, com acesso pela faixa livre da frente.`);
     if (/ar.?cond|climatiz|calor|termic|conforto/.test(t)) notes.push('Os módulos podem receber isolamento térmico e bandeja para ar-condicionado.');
-    if (/banheir|sanitar|\bwc\b|chuveir|vestiar/.test(t) && !['vestiario'].includes(o.purpose)) notes.push('Módulos sanitários chegam com instalações hidrossanitárias prontas de fábrica: basta conectar às redes do terreno.');
+    if (/banheir|sanitar|\bwc\b|chuveir|vestiar/.test(t) && !o.purposes.includes('vestiario')) notes.push('Módulos sanitários chegam com instalações hidrossanitárias prontas de fábrica: basta conectar às redes do terreno.');
     if (/expan|ampli|cresc|futur/.test(t)) notes.push('O layout preserva áreas livres que permitem ampliar o conjunto no futuro, com novos módulos acoplados.');
     if (/acessib|pcd|cadeira|rampa/.test(t)) notes.push('Para acessibilidade, recomendamos rampas e módulo sanitário PCD; nossa engenharia detalha na etapa de projeto.');
     if (/empilh|andar|pavim|dois nive|2 nive/.test(t) && !R.stackedCount) notes.push('Os containers Mehta são empilháveis: é possível dobrar a capacidade usando a mesma projeção no terreno.');
@@ -1393,8 +1409,8 @@
   }
 
   function fillReport() {
-    const R = state.result, o = state.opts, PP = P.PURPOSES[o.purpose];
-    const label = o.purposeText || R.purposeLabel;
+    const R = state.result, o = state.opts, PP = { why: R.why };
+    const label = R.purposeLabel;
     const frontTxt = { bottom: 'parte inferior', top: 'parte superior', left: 'lado esquerdo', right: 'lado direito' }[o.front];
     const nL = R.lots.length, d = R.detected;
     let s;
@@ -1529,7 +1545,7 @@
     drawLogo(g, lx, H + band / 2 - logoH / 2, logoH);
     const tx = lx + logoW + band * .32;
     g.fillStyle = '#E6E5EF'; g.fillRect(tx - band * .16, H + band * .26, Math.max(1, u), band * .5);
-    const label = state.opts.purposeText || R.purposeLabel;
+    const label = R.purposeShort;
     g.textAlign = 'left'; g.textBaseline = 'alphabetic';
     g.fillStyle = '#2B2F33'; g.font = `900 ${band * .16}px Mulish, Arial, sans-serif`;
     g.fillText('PROPOSTA DE DISTRIBUIÇÃO DE CONTAINERS', tx, H + band * .45);
@@ -1571,7 +1587,7 @@
   function summaryLine() {
     const R = state.result, o = state.opts;
     if (!R) return '';
-    return `${o.purposeText || R.purposeLabel} · ${plural(R.workers, 'trabalhador', 'trabalhadores')} · ${plural(R.units, 'módulo', 'módulos')}`;
+    return `${R.purposeShort} ·${plural(R.workers, 'trabalhador', 'trabalhadores')} · ${plural(R.units, 'módulo', 'módulos')}`;
   }
 
   $('#quoteBtn').addEventListener('click', () => {
@@ -1579,7 +1595,7 @@
     if (!R) return;
     const lines = [
       'Olá! Gerei uma proposta no simulador de layout:',
-      `• Finalidade: ${o.purposeText || R.purposeLabel}`,
+      `• Finalidade: ${R.purposeLabel}`,
       `• Trabalhadores: ${R.workers}`,
       `• ${plural(R.units, 'módulo', 'módulos')} (${R.linesLabel}) em disposição ${R.layoutName}`,
       ...R.legend.map(l => `   – ${l.name}: ${P.modelsText(l.byModel)}`),
