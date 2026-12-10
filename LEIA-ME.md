@@ -21,7 +21,9 @@ Landing page de apresentação para a Mehta Construções Industrializadas. O us
 | `css/style.css` | Identidade visual (laranja `#FF7300`, grafite `#4A4A4A`, ardósia `#516672`, lavanda; Mulish + Roboto Slab) |
 | `js/geometry.js` | Geometria exata da planta desenhada: formas, união e subtração de áreas, metragens, cotas e perímetro |
 | `js/editor.js` | Editor de desenho da planta (ferramentas, seleção, alças, medidas, desfazer/refazer, exportação da planta) |
-| `js/planner.js` | Leitura da planta enviada, programa de necessidades por trabalhadores e distribuição dos containers |
+| `js/catalog.js` | Catálogo dos modelos-padrão (MT, CE, mini sanitários CE 180 e MGM): medidas dos catálogos técnicos, usos, louças e chuveiros |
+| `js/planner.js` | Leitura da planta enviada, premissas de dimensionamento, escolha dos modelos e distribuição na planta |
+| `assets/modulos/` | Renderizações 3D dos modelos (do site mehta.com.br), em WebP |
 | `js/app.js` | Interface: etapas, upload, formulário, visualização, ajustes, relatório, exportação PNG e contato |
 
 ## Como o simulador funciona
@@ -44,21 +46,37 @@ Landing page de apresentação para a Mehta Construções Industrializadas. O us
 
 ### 2. Seu projeto: finalidade e trabalhadores
 
-O usuário escolhe a finalidade e informa a **quantidade de trabalhadores**. A partir disso o simulador monta o programa de necessidades (quais módulos, de que tamanho e quantos), por exemplo para canteiro de obra:
+O usuário escolhe a finalidade, informa a **quantidade de trabalhadores** e a **linha de módulos** (automática, habitáveis CE, marítimos MT ou mini galpões MGM). Conforme a finalidade, aparecem campos extras: tipo de cama (alojamento), área de almoxarifado ou armazenagem, pessoas no escritório de obra e área de jogos.
 
-- portaria (a partir de 30 trabalhadores)
-- escritório de obra (5 m² por posto)
-- almoxarifado
-- refeitório (1,2 m² por lugar, com turnos para equipes grandes)
-- vestiário com chuveiros (1 chuveiro a cada 10)
-- sanitários (1 conjunto a cada 20)
-- ambulatório (equipes grandes)
+**Premissas aplicadas (mapeamento Mehta):**
 
-Cada finalidade (escritório, alojamento, refeitório, vestiário, comercial, eventos, sala de aula, saúde, depósito…) tem seu próprio programa. As referências são usuais de conforto e higiene (NR-18 e NR-24) e devem ser validadas pela engenharia. Uma prévia do programa aparece em tempo real no formulário.
+| Item | Regra |
+|---|---|
+| Escritório | 6 m² por pessoa |
+| Almoxarifado | sem mínimo: área informada conforme a demanda |
+| Alojamento com camas | 3,5 m² por pessoa |
+| Alojamento com beliches | 4,5 m² por beliche (2 pessoas) |
+| Vasos sanitários | 1 a cada 20 pessoas |
+| Chuveiros, mictórios e lavatórios | 1 a cada 10 pessoas |
+| Vestiário | (1,5 − N ÷ 1000) m² por trabalhador, até 750 trabalhadores (acima disso, mantém 0,75 m²) |
+| Refeitório | 1,0 m² por pessoa |
+| Área de jogos | 2,0 m² por pessoa (opcional) |
+
+**Escolha dos modelos (catálogos MT, CE e MGM):**
+
+- Salas e salões em módulos CE acopláveis: CE 602 (independente), CE 601 + CE 601 (sala dupla) ou CE 601 + CE 600 + CE 601 (salão triplo); versões de 3 m (CE 30x) quando as de 6 m não cabem.
+- Salões grandes (a partir de 45 m², linha automática) e almoxarifados a partir de 60 m² em mini galpão MGM: o menor modelo das séries 200 (3,80 m) ou 300 (5,62 m) que atende a área.
+- Sanitários: a combinação de menor área que atende vasos, mictórios, lavatórios e chuveiros, a partir das louças de cada modelo (CE 604, CE 605, CE 606, CE 304…; ou MT 604.2, MT 605.2, MT 606…). Mini sanitários CE 180 só para equipes pequenas.
+- Almoxarifado e depósito em container marítimo (MT 601.1, MT 1200, MT 301…) ou em mini galpão.
+- Portaria em CE 303.1 e ambulatório em CE 603 (escritórios com banheiro).
+
+Uma prévia do programa, com os modelos e quantidades, aparece em tempo real no formulário.
 
 ### 3. Distribuição
 
-- Os módulos de 3 m, 6 m e 12 m que não cabem no terreno são trocados por módulos menores.
+- Cada modelo é implantado com as medidas reais do catálogo: salas acopladas como um bloco único e mini galpões com o beiral de 1,20 m.
+- Os modelos que não cabem no terreno são trocados por versões menores do catálogo.
+- Sanitários são implantados antes dos salões: se faltar área, os salões empilháveis vão para o 2º nível.
 - Cada finalidade tem uma estratégia própria:
   - perimetral para canteiro, comercial e eventos
   - fileiras para alojamento, escritório e saúde
@@ -68,7 +86,8 @@ Cada finalidade (escritório, alojamento, refeitório, vestiário, comercial, ev
 
 ### 4. Resultado
 
-- Planta com os containers numerados e coloridos por uso.
+- Planta com os módulos numerados e coloridos por uso (divisões dos módulos acoplados e cobertura dos galpões).
+- Logo abaixo do simulador, **"Esta é uma representação visual dos módulos escolhidos"**: um card por modelo com a renderização 3D, nome (ex.: CE 604), linha, uso no projeto, descrição, dimensões (C × L × A), pé-direito, área interna, louças e chuveiros e itens inclusos.
 - Quadro com terreno, área edificada, área disponível, ocupação e área livre.
 - Dimensionamento explicado item a item.
 - Ajuste manual: arrastar e girar os módulos (conflitos ficam em vermelho).
@@ -85,4 +104,4 @@ Cada finalidade (escritório, alojamento, refeitório, vestiário, comercial, ev
 
 - Integrar o formulário ao CRM ou e-mail da Mehta, anexando o PNG da proposta.
 - Usar um modelo de visão computacional ou IA no servidor para plantas complexas (identificar cômodos, cotas e norte automaticamente).
-- Conectar o catálogo real de modelos (MT 300, MT 301…) às opções de módulo.
+- Incluir os modelos CF (vão livre) e preços por modelo, para gerar o orçamento estimado junto com a proposta.
