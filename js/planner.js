@@ -6,7 +6,7 @@
  *     ou recebe a planta desenhada pelo usuário (terreno e edificações em metros);
  *  2. identifica regiões livres fechadas (terrenos / lotes) e obstáculos;
  *  3. dimensiona a estrutura (sanitários, vestiários, refeitório…) pela quantidade de
- *     trabalhadores e pela finalidade, escolhendo o tamanho de cada módulo;
+ *     pessoas e pela finalidade, escolhendo o tamanho de cada módulo;
  *  4. distribui os containers conforme a finalidade (perimetral, fileiras, blocos…).
  */
 (function (root) {
@@ -40,12 +40,12 @@
   const nf = (v, d) => Number(v).toLocaleString('pt-BR', { minimumFractionDigits: d || 0, maximumFractionDigits: d == null ? 1 : d });
   const m2 = v => nf(v) + ' m²';
 
-  // vestiário: área mínima por trabalhador = 1,5 − (nº de trabalhadores ÷ 1000) m², até 750 trabalhadores
+  // vestiário: área mínima por pessoa = 1,5 − (nº de pessoas ÷ 1000) m², até 750 pessoas
   function vestArea(w) {
     const n = Math.min(w, 750);
     const per = 1.5 - n / 1000;
     const a = w * per;
-    const crit = `${plural(w, 'trabalhador', 'trabalhadores')} × (1,5 − ${n}/1000) = ${nf(per, 3)} m² por trabalhador${w > 750 ? ' (fórmula limitada a 750)' : ''} → ${m2(a)}`;
+    const crit = `${plural(w, 'pessoa')} × (1,5 − ${n}/1000) = ${nf(per, 3)} m² por pessoa${w > 750 ? ' (fórmula limitada a 750)' : ''} → ${m2(a)}`;
     return { a, crit };
   }
 
@@ -288,22 +288,22 @@
     canteiro: {
       label: 'Canteiro de obra', icon: 'i-helmet', strategy: 'perimeter', gap: 1.0, setback: 1.0, stack: true,
       layoutName: 'perimetral', freeLabel: 'Pátio de manobra e materiais', mixMode: 'block',
-      hint: 'Considere o pico de trabalhadores na obra (próprios e terceirizados).',
+      hint: 'Considere o pico de pessoas na obra (equipe própria e terceirizada).',
       opts: ['officeN', 'storeM2', 'games'], storeLabel: 'Almoxarifado', storeDefault: 15,
       program(w, ctx) {
         const n = [];
-        if (w >= 30) n.push(need('Portaria / guarita', C.graphite, 'controle de acesso de pessoas e materiais, com banheiro (a partir de 30 trabalhadores)', fixedUnits(pick(ctx, 'CE303.1', 'MT301.1'), 1, ctx)));
+        if (w >= 30) n.push(need('Portaria / guarita', C.graphite, 'controle de acesso de pessoas e materiais, com banheiro (a partir de 30 pessoas)', fixedUnits(pick(ctx, 'CE303.1', 'MT301.1'), 1, ctx)));
         const adm = ctx.officeN || Math.max(2, ceil(w / 15));
         n.push(officeNeed('Escritório de obra', adm, C.slate, ctx));
         const st = ctx.storeM2 == null ? this.storeDefault : ctx.storeM2;
         if (st > 0) n.push(need('Almoxarifado', C.brown, `${m2(st)} informados conforme a demanda da obra (não há área mínima)`, storeUnits(st, lineFor('store', st, ctx), ctx, 'almox')));
-        if (w >= 50) n.push(need('Ambulatório', C.green, 'primeiros socorros, com lavatório e banheiro (recomendado a partir de 50 trabalhadores)', fixedUnits(pick(ctx, 'CE603', 'MT603'), 1, ctx)));
+        if (w >= 50) n.push(need('Ambulatório', C.green, 'primeiros socorros, com lavatório e banheiro (recomendado a partir de 50 pessoas)', fixedUnits(pick(ctx, 'CE603', 'MT603'), 1, ctx)));
         // sanitários antes dos salões: são obrigatórios e não podem ir para o 2º nível
         n.push(sanNeed(w, true, ctx));
         const v = vestArea(w);
         n.push(need('Vestiário', C.blue, v.crit, roomUnits(v.a, lineFor('hall', v.a, ctx), ctx, 3)));
         const aRef = w * RULES.messM2;
-        n.push(need('Refeitório', C.amber, `${plural(w, 'trabalhador', 'trabalhadores')} × 1,0 m² = ${m2(aRef)}`, roomUnits(aRef, lineFor('hall', aRef, ctx), ctx, 3)));
+        n.push(need('Refeitório', C.amber, `${plural(w, 'pessoa')} × 1,0 m² = ${m2(aRef)}`, roomUnits(aRef, lineFor('hall', aRef, ctx), ctx, 3)));
         if (ctx.games) n.push(gamesNeed(w, ctx));
         return n;
       },
@@ -336,7 +336,7 @@
     alojamento: {
       label: 'Alojamento', icon: 'i-bed', strategy: 'rows', k: 1, gapAlong: 1.5, corridor: 3.0, start: 'back', setback: 1.5, stack: true,
       layoutName: 'em fileiras ventiladas', freeLabel: 'Área de convivência', mixMode: 'spread',
-      hint: 'Trabalhadores que vão dormir no alojamento.',
+      hint: 'Pessoas que vão dormir no alojamento.',
       opts: ['bed', 'games'],
       program(w, ctx) {
         const bunk = ctx.bed === 'beliche';
@@ -360,14 +360,22 @@
     deposito: {
       label: 'Depósito / Almoxarifado', icon: 'i-box', strategy: 'rows', k: 1, gapAlong: 0.6, corridor: 8.0, start: 'back', setback: 1.0, stack: false,
       layoutName: 'linear com pátio de carga', freeLabel: 'Área de manobra e carga', mixMode: 'block',
-      hint: 'Funcionários que trabalham no depósito.',
+      hint: 'O depósito é dimensionado pela área de armazenagem dos materiais, em m².',
       opts: ['storeM2'], storeLabel: 'Área de armazenagem', storeDefault: 60,
       program(w, ctx) {
         const st = ctx.storeM2 == null ? this.storeDefault : ctx.storeM2;
         const n = [];
-        if (st > 0) n.push(need('Depósito', C.orange, `${m2(st)} de armazenagem informados conforme a demanda (não há área mínima)`, storeUnits(st, lineFor('store', st, ctx), ctx, 'deposito')));
-        n.push(need('Escritório / controle', C.slate, 'controle de entrada e saída do estoque', fixedUnits(w > 3 ? pick(ctx, 'CE602', 'MT602') : pick(ctx, 'CE302', 'MT302'), 1, ctx)));
-        n.push(sanNeed(w, false, ctx));
+        if (st > 0) n.push(need('Depósito', C.orange, `${m2(st)} de armazenagem para os materiais, conforme a demanda (não há área mínima)`, storeUnits(st, lineFor('store', st, ctx), ctx, 'deposito')));
+        if (ctx.storeOnly) {
+          // só depósito: dimensionado pelos materiais (m²), com controle e banheiro de apoio para a equipe
+          n.push(need('Escritório / controle', C.slate, 'controle de entrada e saída do estoque', fixedUnits(pick(ctx, 'CE302', 'MT302'), 1, ctx)));
+          const s = sanNeed(1, false, ctx, 'Banheiro de apoio');
+          s.crit = `banheiro de apoio para a equipe do depósito: ${fxText(s.fx.got, ['v', 'm', 'l'])}`;
+          n.push(s);
+        } else {
+          n.push(need('Escritório / controle', C.slate, 'controle de entrada e saída do estoque', fixedUnits(w > 3 ? pick(ctx, 'CE602', 'MT602') : pick(ctx, 'CE302', 'MT302'), 1, ctx)));
+          n.push(sanNeed(w, false, ctx));
+        }
         return n;
       },
       why: [
@@ -399,7 +407,7 @@
     vestiario: {
       label: 'Vestiário / Banheiro', icon: 'i-shower', strategy: 'rows', k: 2, gapAlong: 1.2, corridor: 2.0, start: 'front', setback: 1.0, stack: false,
       layoutName: 'em pares acoplados', freeLabel: 'Área livre', mixMode: 'spread',
-      hint: 'Trabalhadores que usarão vestiários e banheiros no maior turno.',
+      hint: 'Pessoas que usarão vestiários e banheiros no maior turno.',
       program(w, ctx) {
         const v = vestArea(w);
         return [
@@ -521,6 +529,8 @@
   };
   const footOf = nd => nd.units.reduce((a, u) => a + u.L * u.Wb, 0);
 
+  const isStoreOnly = keys => keys.length === 1 && keys[0] === 'deposito';
+
   function purposeKeys(input) {
     const list = (Array.isArray(input) ? input : [input]).filter(k => PURPOSES[k]);
     const keys = ORDER.filter(k => list.includes(k));
@@ -549,6 +559,7 @@
     const ctx = Object.assign({ availM2: 0, line: 'auto', bed: 'cama', games: false, storeM2: null, officeN: null }, opts || {});
     ctx.fits = ctx.fits || (() => true);
     ctx.flags = { downsized: false, storeMT: false };
+    ctx.storeOnly = isStoreOnly(keys); // só depósito: quantidade em m² de materiais, não em pessoas
     const needs = [], byKey = new Map();
     keys.forEach(k => {
       const PP = PURPOSES[k];
@@ -1318,6 +1329,7 @@
       linesLabel: linesUsed.map(l => CAT.LINES[l].tag).join(', ') || '—',
       downsized: needs.flags.downsized, storeMT: needs.flags.storeMT, noFit: !needs.length,
       purposeKeys: P.keys, purposeLabel: P.label, purposeShort: P.shortLabel, purposeLabels: P.labels, why: P.why,
+      storeOnly: isStoreOnly(P.keys), storeM2: o.storeM2 == null ? PURPOSES.deposito.storeDefault : o.storeM2,
       layoutName: P.layoutName, freeLabel: P.freeLabel,
       requested, units, stackedCount, unplaced: unplacedCount,
       unplacedUses: unplacedMods.reduce((a, m) => a.concat(m.codes.map(() => m.use)), []),

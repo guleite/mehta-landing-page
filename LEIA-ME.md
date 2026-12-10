@@ -1,6 +1,6 @@
 # Mehta · Landing page com simulador de layout
 
-Landing page de apresentação para a Mehta Construções Industrializadas. O usuário desenha a planta do terreno (ou envia a planta baixa), informa a finalidade e a quantidade de trabalhadores e recebe uma proposta visual de distribuição de containers sobre a própria planta, com o dimensionamento da estrutura.
+Landing page de apresentação para a Mehta Construções Industrializadas. O usuário desenha a planta do terreno (ou envia a planta baixa), informa a finalidade e a quantidade de pessoas e recebe uma proposta visual de distribuição de containers sobre a própria planta, com o dimensionamento da estrutura.
 
 ## Como abrir
 
@@ -44,9 +44,9 @@ Landing page de apresentação para a Mehta Construções Industrializadas. O us
 
 **Enviar arquivo:** PDF (1ª página), JPG, PNG ou WEBP, até 20 MB. A planta é lida automaticamente: regiões fechadas viram terrenos, e edificações hachuradas, árvores e textos viram obstáculos. A escala é calibrada pela **largura** do terreno ou pela **área total** em m². Se a detecção falhar, o usuário marca a área manualmente.
 
-### 2. Seu projeto: finalidade e trabalhadores
+### 2. Seu projeto: finalidade e pessoas
 
-O usuário escolhe **uma ou mais finalidades** (há o atalho *Selecionar todas*), informa a **quantidade de trabalhadores** (botões de 1 em 1 ou digitando) e a **linha de módulos** (automática, habitáveis CE, marítimos MT ou mini galpões MGM). Conforme a finalidade, aparecem campos extras: tipo de cama (alojamento), área de almoxarifado ou armazenagem, pessoas no escritório de obra e área de jogos.
+O usuário escolhe **uma ou mais finalidades** (há o atalho *Selecionar todas*), informa a **quantidade de pessoas** (botões de 1 em 1 ou digitando) e a **linha de módulos** (automática, habitáveis CE, marítimos MT ou mini galpões MGM). Conforme a finalidade, aparecem campos extras: tipo de cama (alojamento), área de almoxarifado ou armazenagem, pessoas no escritório de obra e área de jogos.
 
 **Premissas aplicadas (mapeamento Mehta):**
 
@@ -58,7 +58,7 @@ O usuário escolhe **uma ou mais finalidades** (há o atalho *Selecionar todas*)
 | Alojamento com beliches | 4,5 m² por beliche (2 pessoas) |
 | Vasos sanitários | 1 a cada 20 pessoas |
 | Chuveiros, mictórios e lavatórios | 1 a cada 10 pessoas |
-| Vestiário | (1,5 − N ÷ 1000) m² por trabalhador, até 750 trabalhadores (acima disso, mantém 0,75 m²) |
+| Vestiário | (1,5 − N ÷ 1000) m² por pessoa, até 750 pessoas (acima disso, mantém 0,75 m²) |
 | Refeitório | 1,0 m² por pessoa |
 | Área de jogos | 2,0 m² por pessoa (opcional) |
 
@@ -70,7 +70,9 @@ O usuário escolhe **uma ou mais finalidades** (há o atalho *Selecionar todas*)
 - Almoxarifado e depósito em container marítimo (MT 601.1, MT 1200, MT 301…) ou em mini galpão.
 - Portaria em CE 303.1 e ambulatório em CE 603 (escritórios com banheiro).
 
-Com várias finalidades, os programas são somados e as estruturas comuns (sanitários, vestiário, refeitório, escritório, almoxarifado e área de jogos) entram uma vez só, com a maior exigência. A quantidade de trabalhadores vale para todas as finalidades selecionadas; a implantação segue a primeira finalidade da lista.
+Com várias finalidades, os programas são somados e as estruturas comuns (sanitários, vestiário, refeitório, escritório, almoxarifado e área de jogos) entram uma vez só, com a maior exigência. A quantidade de pessoas vale para todas as finalidades selecionadas; a implantação segue a primeira finalidade da lista.
+
+**Depósito / Almoxarifado** é dimensionado pela quantidade de materiais: a área de armazenagem em m² (sem mínimo). Com só essa finalidade marcada, o campo de pessoas some e o programa inclui um módulo de controle e um banheiro de apoio.
 
 Uma prévia do programa, com os modelos e quantidades, aparece em tempo real no formulário.
 
