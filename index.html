@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Mulish:wght@300;400;500;600;700;800;900&family=Roboto+Slab:wght@300;400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=16">
+  <link rel="stylesheet" href="css/style.css?v=17">
 </head>
 <body>
 
@@ -397,18 +397,22 @@
             <div class="sample-note" id="sampleNote" hidden><svg class="ic"><use href="#i-info"/></svg>Preenchemos dados de exemplo. Altere à vontade.</div>
 
             <div class="field">
-              <span class="label" id="purposeLbl">Finalidade dos containers</span>
-              <div class="chips" id="purposeChips" role="radiogroup" aria-labelledby="purposeLbl"></div>
+              <div class="label-row">
+                <span class="label" id="purposeLbl">Finalidade dos containers</span>
+                <span class="label-tools"><span class="sel-count" id="purposeCount" aria-live="polite"></span><button type="button" class="link-btn" id="selectAllPurposes">Selecionar todas</button></span>
+              </div>
+              <small class="hint">Selecione uma ou mais finalidades. Estruturas comuns, como sanitários e refeitório, entram uma vez só.</small>
+              <div class="chips" id="purposeChips" role="group" aria-labelledby="purposeLbl"></div>
               <input type="text" class="input" id="purposeOther" placeholder="Descreva a finalidade (ex.: guarita, oficina, creche…)" hidden maxlength="60">
             </div>
 
             <div class="field">
               <label for="workersN">Quantidade de trabalhadores</label>
               <div class="num-input wide">
-                <button type="button" data-step-for="workersN" data-d="-5" aria-label="Diminuir 5"><svg class="ic"><use href="#i-minus"/></svg></button>
+                <button type="button" data-step-for="workersN" data-d="-1" aria-label="Diminuir 1"><svg class="ic"><use href="#i-minus"/></svg></button>
                 <span class="ni-ic"><svg class="ic"><use href="#i-users"/></svg></span>
                 <input type="number" id="workersN" min="1" max="2000" value="20" inputmode="numeric" aria-describedby="workersHint">
-                <button type="button" data-step-for="workersN" data-d="5" aria-label="Aumentar 5"><svg class="ic"><use href="#i-plus"/></svg></button>
+                <button type="button" data-step-for="workersN" data-d="1" aria-label="Aumentar 1"><svg class="ic"><use href="#i-plus"/></svg></button>
               </div>
               <small class="hint" id="workersHint">Pessoas que utilizarão a estrutura ao mesmo tempo.</small>
             </div>
@@ -758,10 +762,10 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="js/geometry.js?v=16"></script>
-<script src="js/catalog.js?v=16"></script>
-<script src="js/planner.js?v=16"></script>
-<script src="js/editor.js?v=16"></script>
-<script src="js/app.js?v=16"></script>
+<script src="js/geometry.js?v=17"></script>
+<script src="js/catalog.js?v=17"></script>
+<script src="js/planner.js?v=17"></script>
+<script src="js/editor.js?v=17"></script>
+<script src="js/app.js?v=17"></script>
 </body>
 </html>

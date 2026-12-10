@@ -266,6 +266,16 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 .chip:hover { border-color: var(--lav-300); }
 .chip[aria-checked="true"] { border-color: var(--orange); background: var(--orange-50); color: var(--ink); }
 .chip[aria-checked="true"] .ic { color: var(--orange); }
+.chip > span { flex: 1; }
+.chip-check { width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid var(--lav-300); display: grid; place-items: center; flex: none; background: #fff; transition: .15s; }
+.chip .chip-check .ic { width: 12px; height: 12px; stroke-width: 3.2; color: transparent; }
+.chip[aria-checked="true"] .chip-check { background: var(--orange); border-color: var(--orange); }
+.chip[aria-checked="true"] .chip-check .ic { color: #fff; }
+.label-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.label-tools { display: inline-flex; align-items: baseline; gap: 10px; }
+.sel-count { font-size: 12px; font-weight: 800; color: var(--orange-600); }
+.link-btn { font-size: 12.5px; font-weight: 800; color: var(--orange-600); text-decoration: underline; text-underline-offset: 3px; }
+.link-btn:hover { color: var(--orange); }
 .chips.shake { animation: shake .4s; }
 @keyframes shake { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
 .sample-note { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--slate); background: var(--lav-50); border-radius: 8px; padding: 9px 12px; }

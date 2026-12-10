@@ -509,13 +509,56 @@
    * Programa de necessidades: lista de necessidades com as unidades (modelos do catálogo) de cada uma.
    * opts = { availM2, fits(L, W), line, bed, games, storeM2, officeN }
    */
+  /* ---------- várias finalidades no mesmo projeto ---------- */
+
+  const ORDER = ['canteiro', 'escritorio', 'alojamento', 'deposito', 'refeitorio', 'vestiario', 'comercial', 'eventos', 'sala', 'saude', 'outro'];
+  // estruturas comuns a várias finalidades: entram uma vez só, com a maior exigência
+  const NEED_KEY = {
+    'Escritório de obra': 'office', 'Escritório': 'office',
+    'Refeitório': 'mess', 'Salão': 'mess',
+    'Sanitários e chuveiros': 'san', 'Sanitários': 'san',
+    'Almoxarifado': 'store', 'Depósito': 'store'
+  };
+  const footOf = nd => nd.units.reduce((a, u) => a + u.L * u.Wb, 0);
+
+  function purposeKeys(input) {
+    const list = (Array.isArray(input) ? input : [input]).filter(k => PURPOSES[k]);
+    const keys = ORDER.filter(k => list.includes(k));
+    return keys.length ? keys : ['outro'];
+  }
+
+  // parâmetros de implantação da finalidade principal (a primeira da lista) + rótulos do conjunto
+  function resolvePurpose(input, otherText) {
+    const keys = purposeKeys(input);
+    const prim = PURPOSES[keys[0]];
+    const labels = keys.map(k => (k === 'outro' && otherText ? otherText : PURPOSES[k].label));
+    const why = keys.length > 1
+      ? prim.why.concat([`Programa combinado de ${keys.length} finalidades (${labels.join(', ')}): sanitários, vestiário, refeitório, escritório e almoxarifado comuns entram uma vez só, com a maior exigência.`])
+      : prim.why;
+    return Object.assign({}, prim, {
+      keys, labels, why,
+      label: labels.join(' + '),
+      shortLabel: labels.length > 2 ? `${labels[0]} + ${labels.length - 1} finalidades` : labels.join(' + '),
+      stack: keys.some(k => PURPOSES[k].stack)
+    });
+  }
+
   function program(purpose, workers, opts) {
-    const P = PURPOSES[purpose] || PURPOSES.outro;
+    const keys = purposeKeys(purpose);
     const w = Math.max(1, Math.round(workers || 1));
     const ctx = Object.assign({ availM2: 0, line: 'auto', bed: 'cama', games: false, storeM2: null, officeN: null }, opts || {});
     ctx.fits = ctx.fits || (() => true);
     ctx.flags = { downsized: false, storeMT: false };
-    const needs = P.program.call(P, w, ctx).filter(nd => nd.units.length);
+    const needs = [], byKey = new Map();
+    keys.forEach(k => {
+      const PP = PURPOSES[k];
+      PP.program.call(PP, w, ctx).filter(nd => nd.units.length).forEach(nd => {
+        const key = NEED_KEY[nd.use] || nd.use;
+        const prev = byKey.get(key);
+        if (!prev) { byKey.set(key, nd); needs.push(nd); return; }
+        if (footOf(nd) > footOf(prev)) { needs[needs.indexOf(prev)] = nd; byKey.set(key, nd); }
+      });
+    });
     needs.forEach(nd => {
       nd.count = nd.units.reduce((a, u) => a + u.codes.length, 0);
       nd.byModel = {};
@@ -1122,7 +1165,7 @@
   }
 
   function plan(an, o) {
-    const P = PURPOSES[o.purpose] || PURPOSES.outro;
+    const P = resolvePurpose(o.purposes || o.purpose, o.purposeText);
     const manual = !!(o.manual && o.manual.length);
     const pool = manual ? manualComps(an, o.manual) : an.comps;
     if (!pool.length) throw new Error('Nenhuma área disponível');
@@ -1150,7 +1193,7 @@
       if (!fitMemo.has(key)) fitMemo.set(key, prep.some(pl => fitsIn(pl, L / mpc, W / mpc)));
       return fitMemo.get(key);
     };
-    const needs = program(o.purpose, workers, {
+    const needs = program(P.keys, workers, {
       availM2, fits, line: o.line, bed: o.bed, games: o.games, storeM2: o.storeM2, officeN: o.officeN
     });
 
@@ -1274,7 +1317,8 @@
       byModel, linesUsed, lineChoice: o.line || 'auto',
       linesLabel: linesUsed.map(l => CAT.LINES[l].tag).join(', ') || '—',
       downsized: needs.flags.downsized, storeMT: needs.flags.storeMT, noFit: !needs.length,
-      purposeKey: o.purpose, purposeLabel: P.label, layoutName: P.layoutName, freeLabel: P.freeLabel,
+      purposeKeys: P.keys, purposeLabel: P.label, purposeShort: P.shortLabel, purposeLabels: P.labels, why: P.why,
+      layoutName: P.layoutName, freeLabel: P.freeLabel,
       requested, units, stackedCount, unplaced: unplacedCount,
       unplacedUses: unplacedMods.reduce((a, m) => a.concat(m.codes.map(() => m.use)), []),
       areaM2: availM2, terrainM2, builtM2: V ? V.builtM2 : null, footM2,
@@ -1286,6 +1330,6 @@
 
   root.Planner = {
     analyze, plan, program, fromVector, manualComps, compPath, compOutline, regionPaths, areaOf, bboxPx, unionBox,
-    metersPerCell, mpcFromArea, modelsText, fxText, PURPOSES, RULES, MODELS
+    metersPerCell, mpcFromArea, modelsText, fxText, resolvePurpose, PURPOSES, PURPOSE_ORDER: ORDER, RULES, MODELS
   };
 })(window);
